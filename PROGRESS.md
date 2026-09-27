@@ -1,0 +1,99 @@
+# harnessOS — Build Journal (Milestone 0)
+
+Prompt chain: `prompts/` (P0–P6), one work order per component, executed in order.
+**Milestone 0: COMPLETE** — all seven prompts executed, acceptance green.
+
+| Prompt | Component | Status |
+|---|---|---|
+| P0 | Lock the protocol | done |
+| P1 | The ledger | done |
+| P2 | The monitor | done |
+| P3 | The effector | done |
+| P4 | Agent loop + canned model | done |
+| P5 | Three-beat demo (kill -9 resume) | done |
+| P6 | Audit CLI (`replay`) | done |
+
+## How to verify
+
+```
+python3 -m unittest discover -s test -v   # 25 tests, full suite
+python3 demo/three_beats.py               # admit / deny / SIGKILL-resume demo
+python3 src/cli.py replay runs/demo-run/journal.jsonl   # audit trail
+```
+
+## Decisions
+
+- **Language: stdlib-only Python 3.9** — only toolchain present on the machine;
+  zero dependencies for the TCB. Wire format stays language-neutral (SPEC.md), so
+  the ledger/monitor can be rewritten in Rust later without breaking journals.
+- **Logical clock for canned runs** — base epoch `2026-09-26T00:00:00Z` + seq*1000ms;
+  fixed run ID → byte-identical journals across runs (determinism rule in SPEC.md).
+- **At-least-once effects on resume** — a crash between admission and execution
+  re-executes the effect on restart; effectors must be re-run safe. Documented in
+  SPEC.md resume semantics.
+
+## P1 — The ledger
+
+**Shipped:** `src/ledger.py` (`Ledger` with fsync'd append, torn-tail truncation,
+chain verification on open, resume cursor, injectable clock + `LogicalClock`),
+`test/test_ledger.py`.
+
+**Acceptance:** full suite green — 13 tests, including: genesis prev = 64 zeros;
+1,000-record chain verify; single-byte corruption detected (`ChainError`);
+crash-sim reopen + continue (B.prev == A.hash); torn tail truncated and repaired;
+refusal to open an invalid journal.
+
+## P2 — The monitor
+
+**Shipped:** `src/monitor.py` (`decide()` — pure decision procedure),
+`test/test_monitor.py` (table-driven: 12 decision cases + purity check).
+
+**Acceptance:** full suite green — 17 tests.
+
+## P3 — The effector
+
+**Shipped:** `src/effector.py` (`Effector` — workspace-scoped `write_file` and
+`run_command` with artifact capture, timeout, spawn-failure receipts),
+`test/test_effector.py` (5 tests incl. workspace-escape check).
+
+**Acceptance:** full suite green — 22 tests.
+
+## P4 — Agent loop + canned model
+
+**Shipped:** `src/model.py` (the model seam), `src/agent.py` (loop + journal
+replay + resume: dangling proposed intents re-decided, dangling admitted intents
+re-executed per at-least-once semantics), `src/run.py` (demo scenario entry),
+`test/test_agent.py`.
+
+**Acceptance:** full suite green — 25 tests, including byte-identical journals
+across two runs (determinism) and resume from a truncated journal.
+
+## P5 — Three-beat demo
+
+**Shipped:** `demo/three_beats.py` — real child process, real SIGKILL.
+
+**Acceptance:** demo exits 0. BEAT 1: write_file admitted (workspace-root grant)
+and executed. BEAT 2: curl denied (`not in allow_commands`), denial journaled.
+BEAT 3a: SIGKILL at seq 10, mid-run with a dangling admitted sleep intent.
+BEAT 3b: `run.resumed` at seq 11, dangling sleep re-executed (at-least-once),
+`run.finished` at seq 18. Chain verifies: 19 records.
+
+## P6 — Audit CLI
+
+**Shipped:** `src/cli.py` (`replay` — chain verification, record table, audit
+trail: effect → admission → capability grant → run.started; denials listed).
+
+**Acceptance:** `replay` on the demo journal exits 0 with 3 effects traced to
+capability grants and 1 denial on the record; full suite still green (25 tests).
+
+**Milestone 0 exit criterion met: kill -9 mid-run, restart, run completes;
+every effect attributable to a capability; every refusal journaled.**
+
+## P0 — Lock the protocol
+
+**Shipped:** `SPEC.md` (journal envelope, canonicalization, hash rule, record
+types, capability model, monitor decision procedure, resume semantics,
+determinism rules), `src/protocol.py` (canonicalize / record_hash /
+validate_record), `test/test_protocol.py`.
+
+**Acceptance:** `python3 -m unittest discover -s test -v` — pending run.

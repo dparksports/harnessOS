@@ -1,0 +1,7 @@
+# generated run artifacts (journals, workspaces) — the demo regenerates them
+runs/
+
+__pycache__/
+*.pyc
+
+.DS_Store
