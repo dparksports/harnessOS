@@ -107,6 +107,29 @@ docs/              infographics (SVG)
   allowed page (3 KB → handle), write a summary; audit trail shows the
   `domain:` grant.
 
+## Milestone 1 — many runs, bounded
+
+- **The system ledger** (`runs/system.journal.jsonl`): the scheduler journals
+  itself with the same hash-chained Ledger — `sched.enqueued/dequeued/
+  completed` form the authority trail for every run.
+- **Concurrent scheduling**: `RunManager.run_all(max_workers=N)` executes runs
+  on a worker pool; a crashing run is recorded `failed` and never kills the
+  pool.
+- **Fan-out with capability narrowing**: the `spawn_run` intent creates child
+  runs whose capabilities must be an **explicit subset** of the parent's —
+  escalation is denied by the monitor, and children never inherit
+  `allow_spawn` (depth level 1).
+- **Budgets**: `max_turns` / `max_total_tokens` deschedule runaway runs
+  (outcome `budget_exhausted`); token usage is metered on every `model.turn`
+  (provider-reported or deterministic estimate).
+- **The profiler**: `.venv/bin/python src/cli.py profile <journal>` attributes
+  input tokens to context sections ([GOAL]/[CAPABILITIES]/[RESULTS]/[HISTORY])
+  and names the top lever. Measurement first; optimization comes later.
+- **Demo**: `.venv/bin/python demo/team_demo.py` — a parent fans out three
+  children over shared notes; one child runs on a tiny budget and is
+  descheduled mid-fan-out; every child's capabilities are verified to be a
+  subset of the parent's.
+
 ## Roadmap
 
 ![Roadmap](docs/roadmap.svg)

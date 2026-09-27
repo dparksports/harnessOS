@@ -6,8 +6,39 @@ Prompt chains: `prompts/` (M0: P0–P6), `prompts/v0.2/` (V0–V4),
 | Milestone | Status |
 |---|---|
 | M0 — ledger protocol POC | complete, pushed |
-| v0.2 — real model, syscalls, pass-by-reference | complete |
-| M1 — many runs, bounded | see M1 section below |
+| v0.2 — real model, syscalls, pass-by-reference | complete, pushed |
+| M1 — many runs, bounded | complete |
+
+## Milestone 1 close-out
+
+- **M1-0**: the system ledger (`runs/system.journal.jsonl`, same Ledger class)
+  + `RunManager` with `sched.enqueued/dequeued/completed`; token totals land on
+  `sched.completed`.
+- **M1-1**: worker-pool concurrency (`run_all(max_workers=N)`), parallel
+  speedup asserted with generous bounds, failure isolation (`failed` outcome,
+  pool survives), order-insensitive system-journal assertions per the
+  determinism policy.
+- **M1-2**: `spawn_run` intent — children are explicit capability subsets
+  (escalation denied by the pure monitor), `allow_spawn` stripped from children
+  (depth level 1), `run.spawned` records in the parent journal, dynamic
+  submissions drained by the scheduler loop.
+- **M1-3**: budget semantics documented (pre-turn projection; journaled total
+  may overshoot by the final turn's usage); canned budget cut lands mid-script
+  at exactly the crossing turn.
+- **M1-4**: context sections carry `[GOAL]/[CAPABILITIES]/[RESULTS]/[HISTORY]`
+  markers; `src/profiler.py` + `cli.py profile` attribute input tokens by
+  category, expose the context-growth curve and the top lever. Measurement
+  only — no optimization.
+- **M1-5**: `demo/team_demo.py` — parent fans out 3 children; child 2
+  (`max_total_tokens=10`) descheduled `budget_exhausted` mid-fan-out; no child
+  inherited `allow_spawn`; profiler reports per run. Also caught and fixed a
+  real compatibility gap: three-beats spawned the system python (no `requests`)
+  — now prefers the venv interpreter.
+- **Acceptance:** 61 tests green; three-beats + research-lite + team demo all
+  PASS; system journal replay shows the full authority trail (workers,
+  outcomes, token totals).
+
+# Milestone 0 record (original build journal)
 
 ## v0.2 close-out
 

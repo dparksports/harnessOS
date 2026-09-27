@@ -52,9 +52,10 @@ def wait_for(predicate, description):
 
 
 def spawn():
+    venv_python = os.path.join(REPO, ".venv", "bin", "python")
+    python = venv_python if os.path.exists(venv_python) else sys.executable
     return subprocess.Popen(
-        [sys.executable, os.path.join(REPO, "src", "run.py"),
-         "--scenario", "demo"],
+        [python, os.path.join(REPO, "src", "run.py"), "--scenario", "demo"],
         cwd=REPO, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
     )
 

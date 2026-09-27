@@ -13,10 +13,32 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from ledger import ChainError, verify_chain  # noqa: E402
+from profiler import MARKERS, profile_journal  # noqa: E402
 from protocol import (  # noqa: E402
     EFFECT_EXECUTED, INTENT_ADMITTED, INTENT_DENIED, INTENT_PROPOSED,
-    MODEL_TURN, RUN_FINISHED, RUN_RESUMED, RUN_STARTED,
+    MODEL_TURN, RUN_FINISHED, RUN_RESUMED, RUN_STARTED, RUN_SPAWNED,
+    SCHED_COMPLETED, SCHED_DEQUEUED, SCHED_ENQUEUED,
 )
+
+
+def cmd_profile(path, records):
+    report = profile_journal(records)
+    if not report["available"]:
+        print(f"profile: {path} — {report['reason']}")
+        return
+    print(f"profile: {path}  ({report['turns']} turns, "
+          f"effects={report['effects']}, denials={report['denials']})")
+    print(f"{'turn':>4} {'in':>6} {'out':>6}   "
+          + "  ".join(f"{m + '%':>9}" for m in MARKERS))
+    for turn in report["per_turn"]:
+        attr = turn["attr"]
+        total = sum(attr.values()) or 1
+        shares = "  ".join(f"{attr[m] * 100 // total:>8}%" for m in MARKERS)
+        print(f"{turn['index']:>4} {turn['in']:>6} {turn['out']:>6}   {shares}")
+    print(f"totals: in={report['totals']['in']} out={report['totals']['out']}")
+    print("category totals: "
+          + ", ".join(f"{m}={v}" for m, v in report["category_totals"].items()))
+    print(f"top lever: {report['top_lever']}")
 
 
 def summarize(rec):
@@ -42,6 +64,16 @@ def summarize(rec):
         return f"{p['intent_id']} reason={p['reason']}"
     if rec["type"] == EFFECT_EXECUTED:
         return f"{p['intent_id']} {effect_detail(p['receipt'])}"
+    if rec["type"] == RUN_SPAWNED:
+        return f"child={p['child_run_id']} goal={p['child_goal'][:40]}"
+    if rec["type"] == SCHED_ENQUEUED:
+        parent = f" parent={p['parent_run_id']}" if p.get("parent_run_id") else ""
+        return f"run={p['run_id']}{parent}"
+    if rec["type"] == SCHED_DEQUEUED:
+        return f"run={p['run_id']} worker={p['worker']}"
+    if rec["type"] == SCHED_COMPLETED:
+        return (f"run={p['run_id']} outcome={p['outcome']} "
+                f"tokens={p.get('tokens_in', 0)}/{p.get('tokens_out', 0)}")
     if rec["type"] == RUN_FINISHED:
         return f"answer={p['answer']}"
     return ""
@@ -95,9 +127,9 @@ def audit_trail(records):
 
 
 def main():
-    if len(sys.argv) != 3 or sys.argv[1] != "replay":
-        sys.exit("usage: python3 src/cli.py replay <journal.jsonl>")
-    path = sys.argv[2]
+    if len(sys.argv) != 3 or sys.argv[1] not in ("replay", "profile"):
+        sys.exit("usage: python3 src/cli.py replay|profile <journal.jsonl>")
+    command, path = sys.argv[1], sys.argv[2]
     if not os.path.exists(path):
         sys.exit(f"no such journal: {path}")
 
@@ -108,6 +140,10 @@ def main():
         verify_chain(records)
     except ChainError as e:
         sys.exit(f"CHAIN BROKEN: {e}")
+
+    if command == "profile":
+        cmd_profile(path, records)
+        sys.exit(0)
 
     print(f"journal: {path}  ({len(records)} records, chain OK)")
     print()

@@ -17,6 +17,7 @@ PREVIEW_CHARS = 256   # handle-based bodies expose this many chars as preview
 # Record types
 RUN_STARTED = "run.started"
 RUN_RESUMED = "run.resumed"
+RUN_SPAWNED = "run.spawned"
 MODEL_TURN = "model.turn"
 INTENT_PROPOSED = "intent.proposed"
 INTENT_ADMITTED = "intent.admitted"
@@ -24,10 +25,16 @@ INTENT_DENIED = "intent.denied"
 EFFECT_EXECUTED = "effect.executed"
 RUN_FINISHED = "run.finished"
 
+# System-journal record types (the scheduler's own ledger — same envelope)
+SCHED_ENQUEUED = "sched.enqueued"
+SCHED_DEQUEUED = "sched.dequeued"
+SCHED_COMPLETED = "sched.completed"
+
 RECORD_TYPES = frozenset({
-    RUN_STARTED, RUN_RESUMED, MODEL_TURN,
+    RUN_STARTED, RUN_RESUMED, RUN_SPAWNED, MODEL_TURN,
     INTENT_PROPOSED, INTENT_ADMITTED, INTENT_DENIED,
     EFFECT_EXECUTED, RUN_FINISHED,
+    SCHED_ENQUEUED, SCHED_DEQUEUED, SCHED_COMPLETED,
 })
 
 INTENT_KINDS = frozenset({

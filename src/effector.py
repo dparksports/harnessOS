@@ -16,9 +16,10 @@ MAX_FETCH_BODY = 1024 * 1024
 
 
 class Effector:
-    def __init__(self, workspace: str, read_roots=None):
+    def __init__(self, workspace: str, read_roots=None, run_manager=None):
         self.workspace = os.path.abspath(workspace)
         self.read_roots = [os.path.abspath(r) for r in (read_roots or [])]
+        self.run_manager = run_manager
         os.makedirs(self.workspace, exist_ok=True)
         os.makedirs(os.path.join(self.workspace, "artifacts"), exist_ok=True)
 
@@ -34,7 +35,26 @@ class Effector:
             return self._run_command(intent, intent_id)
         if kind == "fetch_url":
             return self._fetch_url(intent, intent_id)
+        if kind == "spawn_run":
+            return self._spawn_run(intent, intent_id, run_id)
         raise ValueError(f"effector cannot execute intent kind: {kind!r}")
+
+    def _spawn_run(self, intent: dict, intent_id: str, run_id) -> dict:
+        """Admitted fan-out: submit the child to the attached RunManager.
+        Children never spawn (allow_spawn is stripped; depth level 1)."""
+        if self.run_manager is None:
+            return {"kind": "spawn_run", "error": "no run manager attached"}
+        try:
+            child_run_id = self.run_manager.submit_child(
+                parent_run_id=run_id or "unknown",
+                intent_id=intent_id,
+                child_goal=intent["child_goal"],
+                child_steps=intent.get("child_steps"),
+                child_capabilities=intent.get("child_capabilities") or {},
+                max_total_tokens=intent.get("child_max_total_tokens"))
+        except Exception as e:  # noqa: BLE001 — errors become receipts
+            return {"kind": "spawn_run", "error": str(e)}
+        return {"kind": "spawn_run", "child_run_id": child_run_id}
 
     def _resolve_readable(self, path: str):
         """Absolute path inside the workspace, else under a configured read root."""

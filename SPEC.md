@@ -151,7 +151,9 @@ Budgets (separate from capabilities): `{max_turns: 20, max_total_tokens?}`.
 when the provider reports it, else the deterministic estimate `ceil(chars/4)`.
 The loop checks the projected total **before each turn**; a run over budget
 finishes with `budget exhausted` (turns) / `budget exhausted` (tokens). A run
-that exhausts its budget is descheduled, not warned.
+that exhausts its budget is descheduled, not warned. Because a turn's output
+is unknown until it completes, the journaled total may overshoot the budget by
+at most the final turn's actual usage.
 
 ## Language choice (recorded decision)
 

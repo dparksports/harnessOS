@@ -45,9 +45,11 @@ def _record_line(rec: dict):
 
 def build_context(records, goal: str, capabilities: dict,
                   budget: int = BUDGET_DEFAULT) -> str:
-    """Pinned goal + capabilities first, then newest-first journal lines."""
-    header = (f"goal: {goal}\n"
-              f"capabilities: {json.dumps(capabilities, sort_keys=True)}\n")
+    """Sections carry [MARKERS] so the profiler can attribute input tokens.
+    Pinned goal + capabilities first, then newest-first journal lines."""
+    header = (f"[GOAL]\ngoal: {goal}\n"
+              f"[CAPABILITIES]\ncapabilities: "
+              f"{json.dumps(capabilities, sort_keys=True)}\n")
     results, history = [], []
     for rec in records:
         line = _record_line(rec)
@@ -56,12 +58,13 @@ def build_context(records, goal: str, capabilities: dict,
         (results if rec["type"] == "effect.executed" else history).append(line)
     lines = results[::-1] + history[::-1]  # newest first, results before history
 
-    size = len(header)
-    kept = []
+    size = len(header) + len("[RESULTS]\n") + len("[HISTORY]\n")
+    kept_results, kept_history = [], []
     for line in lines:
         if size + len(line) + 1 > budget - 1:
             continue
-        kept.append(line)
         size += len(line) + 1
-    text = header + "\n".join(kept)
+        (kept_results if line in results else kept_history).append(line)
+    text = (header + "[RESULTS]\n" + "\n".join(kept_results)
+            + "\n[HISTORY]\n" + "\n".join(kept_history))
     return text[:budget]

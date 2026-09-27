@@ -14,14 +14,14 @@ from model import estimate_tokens
 from monitor import decide
 from protocol import (
     EFFECT_EXECUTED, INTENT_ADMITTED, INTENT_DENIED, INTENT_PROPOSED,
-    MODEL_TURN, RUN_FINISHED, RUN_RESUMED, RUN_STARTED,
+    MODEL_TURN, RUN_FINISHED, RUN_RESUMED, RUN_SPAWNED, RUN_STARTED,
 )
 
 
 class Agent:
     def __init__(self, journal_path, run_id, goal, capabilities, model,
                  workspace, clock=None, max_turns=20, max_total_tokens=None,
-                 read_roots=None):
+                 read_roots=None, run_manager=None):
         self.run_id = run_id
         self.goal = goal
         self.capabilities = capabilities
@@ -29,7 +29,8 @@ class Agent:
         self.max_turns = max_turns
         self.max_total_tokens = max_total_tokens
         self.journal = Ledger(journal_path, clock=clock)
-        self.effector = Effector(workspace, read_roots=read_roots)
+        self.effector = Effector(workspace, read_roots=read_roots,
+                                 run_manager=run_manager)
 
     def run(self) -> dict:
         """Run (or resume) to completion; returns the run.finished record."""
@@ -114,11 +115,17 @@ class Agent:
                 "capability": decision["capability"],
                 "reason": decision["reason"],
             })
-            receipt = self.effector.execute(intent, intent_id)
+            receipt = self.effector.execute(intent, intent_id,
+                                            run_id=self.run_id)
             self.journal.append(EFFECT_EXECUTED, {
                 "run_id": self.run_id, "intent_id": intent_id,
                 "receipt": receipt,
             })
+            if receipt.get("kind") == "spawn_run":
+                self.journal.append(RUN_SPAWNED, {
+                    "run_id": self.run_id,
+                    "child_run_id": receipt["child_run_id"],
+                    "child_goal": intent["child_goal"]})
         else:
             self.journal.append(INTENT_DENIED, {
                 "run_id": self.run_id, "intent_id": intent_id,

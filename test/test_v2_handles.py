@@ -101,7 +101,7 @@ class TestContextBudget(unittest.TestCase):
     def test_goal_pinned_first_and_newest_first(self):
         records = self._random_journal(random.Random(7), 6)
         text = build_context(records, "the pinned goal", {}, budget=8192)
-        self.assertTrue(text.startswith("goal: the pinned goal\n"))
+        self.assertTrue(text.startswith("[GOAL]\ngoal: the pinned goal\n"))
         first_i, last_i = "i-5", "i-0"
         self.assertLess(text.find(first_i), text.find(last_i))
 
