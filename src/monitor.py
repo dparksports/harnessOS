@@ -1,10 +1,15 @@
-"""The monitor: pure decision procedure. Frozen contract: SPEC.md.
+"""The monitor: pure decision procedure. Frozen contract: SPEC.md v2.
 
 decide() has no I/O, no logging, no side effects. Denied decisions are decisions
-too — the caller journals them.
+too — the caller journals them. URL parsing and private-range checks are
+computation, not I/O.
 """
 
+import ipaddress
+from urllib.parse import urlparse
+
 WORKSPACE_ROOT_GRANT = "workspace-root"
+READ_PATH_GRANT = "read-path"
 
 
 def _deny(reason: str) -> dict:
@@ -15,19 +20,109 @@ def _admit(capability: str, reason: str) -> dict:
     return {"decision": "admit", "capability": capability, "reason": reason}
 
 
+def _path_error(path) -> str:
+    if not isinstance(path, str) or not path:
+        return "requires a non-empty path"
+    if path.startswith("/"):
+        return "absolute path"
+    if ".." in path.split("/"):
+        return "path traversal ('..') not allowed"
+    return ""
+
+
+def _under_allowed_root(path: str, roots) -> bool:
+    for root in roots or []:
+        root = str(root).rstrip("/")
+        if path == root or path.startswith(root + "/"):
+            return True
+    return False
+
+
+def _fetch_decision(intent: dict, caps: dict) -> dict:
+    url = intent.get("url")
+    if not isinstance(url, str) or not url:
+        return _deny("fetch_url requires a url")
+    try:
+        parsed = urlparse(url)
+    except ValueError:
+        return _deny("url is not parseable")
+    if parsed.scheme not in ("http", "https"):
+        return _deny(f"scheme {parsed.scheme!r} not allowed (http/https only)")
+    host = parsed.hostname
+    if not host:
+        return _deny("url has no host")
+    try:
+        port = parsed.port or (80 if parsed.scheme == "http" else 443)
+    except ValueError:
+        return _deny("url has an invalid port")
+
+    restricted = False
+    try:
+        ip = ipaddress.ip_address(host)
+        restricted = (ip.is_private or ip.is_loopback or ip.is_link_local
+                      or ip.is_reserved or ip.is_multicast)
+    except ValueError:
+        lowered = host.lower()
+        restricted = lowered == "localhost" or lowered.endswith(".localhost") \
+            or lowered.endswith(".local")
+
+    explicitly_allowed = False
+    for entry in caps.get("allow_domains") or []:
+        entry = str(entry)
+        ehost, _, eport = entry.partition(":")
+        if ehost != host:
+            continue
+        if not eport or int(eport) == port:
+            explicitly_allowed = True
+            break
+
+    if restricted and not explicitly_allowed:
+        return _deny(f"host {host} is private/loopback and not explicitly "
+                     f"allowed in allow_domains")
+    if not explicitly_allowed:
+        return _deny(f"domain {host} not in allow_domains")
+    return _admit(f"domain:{host}:{port}", f"{host}:{port} matches allow_domains")
+
+
+def _spawn_decision(intent: dict, caps: dict) -> dict:
+    if not caps.get("allow_spawn"):
+        return _deny("spawn not granted")
+    child = intent.get("child_capabilities")
+    if not isinstance(child, dict):
+        return _deny("spawn_run requires a child_capabilities object")
+    for list_key in ("allow_commands", "allow_read_paths", "allow_domains"):
+        parent_list = caps.get(list_key) or []
+        child_list = child.get(list_key) or []
+        if not set(child_list) <= set(parent_list):
+            return _deny("capability escalation denied")
+    if child.get("allow_spawn"):
+        return _deny("capability escalation denied")
+    return _admit("spawn", "child capabilities are a subset of the parent's")
+
+
 def decide(intent: dict, capabilities: dict) -> dict:
+    caps = capabilities if isinstance(capabilities, dict) else {}
     kind = intent.get("kind")
 
     if kind == "write_file":
-        path = intent.get("path")
-        if not isinstance(path, str) or not path:
-            return _deny("write_file requires a non-empty path")
-        if path.startswith("/"):
-            return _deny("absolute paths not allowed")
-        if ".." in path.split("/"):
-            return _deny("path traversal ('..') not allowed")
-        return _admit(WORKSPACE_ROOT_GRANT,
-                      "relative path within run workspace")
+        err = _path_error(intent.get("path"))
+        if err:
+            return _deny(err)
+        return _admit(WORKSPACE_ROOT_GRANT, "relative path within run workspace")
+
+    if kind in ("read_file", "list_dir"):
+        path = intent.get("path") or ""
+        if kind == "read_file" and not path:
+            return _deny("read_file requires a non-empty path")
+        if not path:
+            return _admit(WORKSPACE_ROOT_GRANT, "workspace root listing")
+        err = _path_error(path)
+        if err == "" :
+            return _admit(WORKSPACE_ROOT_GRANT, "relative path within run workspace")
+        if err == "absolute path" and isinstance(path, str) \
+                and _under_allowed_root(path, caps.get("allow_read_paths")):
+            return _admit(READ_PATH_GRANT, "absolute path under allow_read_paths")
+        return _deny(err)
 
     if kind == "run_command":
         argv = intent.get("argv")
@@ -35,11 +130,15 @@ def decide(intent: dict, capabilities: dict) -> dict:
                 not all(isinstance(a, str) for a in argv):
             return _deny("run_command requires a non-empty argv of strings")
         program = argv[0]
-        allowed = capabilities.get("allow_commands", []) \
-            if isinstance(capabilities, dict) else []
-        if program in allowed:
+        if program in (caps.get("allow_commands") or []):
             return _admit(f"command:{program}",
                           f"program {program!r} in allow_commands")
         return _deny(f"program {program!r} not in allow_commands")
+
+    if kind == "fetch_url":
+        return _fetch_decision(intent, caps)
+
+    if kind == "spawn_run":
+        return _spawn_decision(intent, caps)
 
     return _deny("unknown intent kind")

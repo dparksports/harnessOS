@@ -9,6 +9,11 @@ import json
 PROTOCOL_VERSION = 1
 GENESIS_PREV = "0" * 64
 
+# Pass-by-reference thresholds (SPEC v2, V2). The journal is never truncated —
+# these govern what enters the model context, not what is recorded.
+INLINE_LIMIT = 2048   # bodies at or under this stay inline in receipts
+PREVIEW_CHARS = 256   # handle-based bodies expose this many chars as preview
+
 # Record types
 RUN_STARTED = "run.started"
 RUN_RESUMED = "run.resumed"
@@ -24,6 +29,38 @@ RECORD_TYPES = frozenset({
     INTENT_PROPOSED, INTENT_ADMITTED, INTENT_DENIED,
     EFFECT_EXECUTED, RUN_FINISHED,
 })
+
+INTENT_KINDS = frozenset({
+    "write_file", "read_file", "list_dir", "run_command", "fetch_url",
+    "spawn_run",
+})
+
+
+def validate_intent(intent) -> None:
+    """Shape-check any intent kind (used by the model response parser)."""
+    if not isinstance(intent, dict):
+        raise ValueError("intent must be an object")
+    kind = intent.get("kind")
+    if kind not in INTENT_KINDS:
+        raise ValueError(f"unknown intent kind: {kind!r}")
+    if kind in ("write_file", "read_file"):
+        if not isinstance(intent.get("path"), str) or not intent.get("path"):
+            raise ValueError(f"{kind} requires a non-empty path")
+    if kind == "run_command":
+        argv = intent.get("argv")
+        if not isinstance(argv, list) or not argv or \
+                not all(isinstance(a, str) for a in argv):
+            raise ValueError("run_command requires a non-empty argv of strings")
+    if kind == "fetch_url":
+        if not isinstance(intent.get("url"), str) or not intent.get("url"):
+            raise ValueError("fetch_url requires a url")
+    if kind == "spawn_run":
+        if not isinstance(intent.get("child_goal"), str) or \
+                not intent.get("child_goal"):
+            raise ValueError("spawn_run requires child_goal")
+        if not isinstance(intent.get("child_capabilities"), dict):
+            raise ValueError("spawn_run requires child_capabilities")
+
 
 ENVELOPE_FIELDS = frozenset({"v", "seq", "ts", "type", "payload", "prev", "hash"})
 

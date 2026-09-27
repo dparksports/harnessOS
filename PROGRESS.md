@@ -1,7 +1,35 @@
-# harnessOS — Build Journal (Milestone 0)
+# harnessOS — Build Journal
 
-Prompt chain: `prompts/` (P0–P6), one work order per component, executed in order.
-**Milestone 0: COMPLETE** — all seven prompts executed, acceptance green.
+Prompt chains: `prompts/` (M0: P0–P6), `prompts/v0.2/` (V0–V4),
+`prompts/m1/` (M1-0…M1-5). Executed in order; acceptance = commands exit 0.
+
+| Milestone | Status |
+|---|---|
+| M0 — ledger protocol POC | complete, pushed |
+| v0.2 — real model, syscalls, pass-by-reference | complete |
+| M1 — many runs, bounded | see M1 section below |
+
+## v0.2 close-out
+
+- **V0**: `.venv` + pinned `requests==2.32.3`; `scripts/test.sh` is the single
+  acceptance entry point; `.venv/` gitignored; SPEC Tooling section.
+- **V1**: SPEC v2 capability model (`allow_read_paths`, `allow_domains`) +
+  `read_file` / `list_dir` / `fetch_url` syscalls; SSRF table tests
+  (loopback/link-local denied unless explicitly granted). 30 tests.
+- **V2**: `INLINE_LIMIT` (2048 B) handle rule — big bodies to `artifacts/`,
+  receipts carry `ref + preview`; `src/context.py` assembles the model working
+  set under an 8 KB budget; `model.turn` carries its context. 37 tests.
+- **V3**: `OpenAICompatModel` + `parse_model_response` (fence stripping, intent
+  validation, one repair retry); `max_turns` / `max_total_tokens` deschedule
+  runaway runs; `model.turn` carries `usage` (provider-reported or
+  deterministic estimate); fixture-server tests only — no live HTTP in suite.
+  45 tests.
+- **V4**: `demo/research_lite.py` — read/fetch/write with the fetch landing as
+  a handle under the `domain:127.0.0.1:8901` grant; audit CLI handles all new
+  receipt shapes. Acceptance: suite + three-beats + research-lite + replay all
+  green.
+
+# Milestone 0 record (original build journal)
 
 | Prompt | Component | Status |
 |---|---|---|

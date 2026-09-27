@@ -26,27 +26,46 @@ def summarize(rec):
     if rec["type"] == RUN_RESUMED:
         return f"run={p['run_id']} from_seq={p['from_seq']}"
     if rec["type"] == MODEL_TURN:
-        return f"turn={p['index']} kind={p['response'].get('kind')}"
+        usage = p.get("usage") or {}
+        tail = (f" in={usage.get('input_tokens')} "
+                f"out={usage.get('output_tokens')}"
+                if usage.get("input_tokens") is not None else "")
+        return f"turn={p['index']} kind={p['response'].get('kind')}{tail}"
     if rec["type"] == INTENT_PROPOSED:
         intent = p["intent"]
-        detail = intent.get("path") or " ".join(intent.get("argv", []))
+        detail = (intent.get("path") or " ".join(intent.get("argv", []) or [])
+                  or intent.get("url", ""))
         return f"{p['intent_id']} {intent['kind']}: {detail[:60]}"
     if rec["type"] == INTENT_ADMITTED:
         return f"{p['intent_id']} capability={p['capability']}"
     if rec["type"] == INTENT_DENIED:
         return f"{p['intent_id']} reason={p['reason']}"
     if rec["type"] == EFFECT_EXECUTED:
-        r = p["receipt"]
-        if "bytes_written" in r:
-            detail = f"{r['bytes_written']} bytes"
-        elif "exit_code" in r:
-            detail = f"exit={r['exit_code']}"
-        else:
-            detail = r.get("error", "?")
-        return f"{p['intent_id']} receipt={r['kind']} ({detail})"
+        return f"{p['intent_id']} {effect_detail(p['receipt'])}"
     if rec["type"] == RUN_FINISHED:
         return f"answer={p['answer']}"
     return ""
+
+
+def effect_detail(r):
+    kind = r.get("kind")
+    if "bytes_written" in r:
+        return f"receipt={kind} ({r['bytes_written']} bytes written)"
+    if "exit_code" in r:
+        detail = f"exit={r['exit_code']}"
+        if r.get("stdout_ref"):
+            detail += f" out={r['stdout_ref']} ({r.get('stdout_bytes', '?')}B)"
+        return f"receipt={kind} ({detail})"
+    if r.get("truncated"):
+        return (f"receipt={kind} ({r.get('ref')} <- {r.get('bytes')} bytes, "
+                f"handle)")
+    if "bytes_read" in r:
+        return f"receipt={kind} ({r.get('bytes_read')} bytes inline)"
+    if "bytes" in r:
+        return f"receipt={kind} ({r.get('bytes')} bytes inline)"
+    if "error" in r:
+        return f"receipt={kind} (error: {r['error']})"
+    return f"receipt={kind}"
 
 
 def audit_trail(records):
@@ -62,7 +81,8 @@ def audit_trail(records):
         elif t == INTENT_ADMITTED:
             run_id, intent_id = p["run_id"], p["intent_id"]
             intent = proposed.get((run_id, intent_id), {})
-            detail = intent.get("path") or " ".join(intent.get("argv", []))
+            detail = (intent.get("path") or " ".join(intent.get("argv", []) or [])
+                      or intent.get("url", ""))
             lines.append(
                 f"effect trace: intent {intent_id} ({detail}) in run "
                 f"{run_id} <- admitted by grant {p['capability']!r} "

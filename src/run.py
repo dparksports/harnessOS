@@ -15,7 +15,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from agent import Agent  # noqa: E402
 from ledger import LogicalClock  # noqa: E402
-from model import CannedModel  # noqa: E402
+from model import CannedModel, OpenAICompatModel  # noqa: E402
 
 BASE_MS = int(datetime(2026, 9, 26, tzinfo=timezone.utc).timestamp() * 1000)
 
@@ -45,9 +45,23 @@ STEPS = [
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--scenario", default="demo")
+    parser.add_argument("--model", choices=("canned", "real"), default="canned")
     args = parser.parse_args()
     if args.scenario != "demo":
         sys.exit(f"unknown scenario: {args.scenario}")
+
+    if args.model == "real":
+        env = {name: os.environ.get(name) for name in
+               ("HARNESSOS_MODEL_BASE_URL", "HARNESSOS_MODEL_API_KEY",
+                "HARNESSOS_MODEL_NAME")}
+        missing = [name for name, value in env.items() if not value]
+        if missing:
+            sys.exit(f"--model real requires env vars: {', '.join(missing)}")
+        model = OpenAICompatModel(env["HARNESSOS_MODEL_BASE_URL"],
+                                  env["HARNESSOS_MODEL_API_KEY"],
+                                  env["HARNESSOS_MODEL_NAME"])
+    else:
+        model = CannedModel(STEPS)
 
     repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     run_dir = os.path.join(repo_root, "runs", RUN_ID)
@@ -56,7 +70,7 @@ def main():
         run_id=RUN_ID,
         goal=GOAL,
         capabilities=CAPABILITIES,
-        model=CannedModel(STEPS),
+        model=model,
         workspace=os.path.join(run_dir, "workspace"),
         clock=LogicalClock(BASE_MS),
     )

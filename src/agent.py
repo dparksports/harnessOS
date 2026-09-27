@@ -5,8 +5,12 @@ never touches the filesystem except through the effector. Resume = replay the
 journal, reprocess dangling work, continue at the next model turn.
 """
 
+import json
+
+from context import build_context
 from effector import Effector
 from ledger import Ledger
+from model import estimate_tokens
 from monitor import decide
 from protocol import (
     EFFECT_EXECUTED, INTENT_ADMITTED, INTENT_DENIED, INTENT_PROPOSED,
@@ -16,13 +20,16 @@ from protocol import (
 
 class Agent:
     def __init__(self, journal_path, run_id, goal, capabilities, model,
-                 workspace, clock=None):
+                 workspace, clock=None, max_turns=20, max_total_tokens=None,
+                 read_roots=None):
         self.run_id = run_id
         self.goal = goal
         self.capabilities = capabilities
         self.model = model
+        self.max_turns = max_turns
+        self.max_total_tokens = max_total_tokens
         self.journal = Ledger(journal_path, clock=clock)
-        self.effector = Effector(workspace)
+        self.effector = Effector(workspace, read_roots=read_roots)
 
     def run(self) -> dict:
         """Run (or resume) to completion; returns the run.finished record."""
@@ -61,10 +68,25 @@ class Agent:
                 })
 
             index = state["model_turns"]
+            cumulative = state["cumulative_tokens"]
             while True:
-                response = self.model.turn(index, {"goal": self.goal})
+                if index >= self.max_turns:
+                    return self.journal.append(RUN_FINISHED, {
+                        "run_id": self.run_id,
+                        "answer": "turn budget exhausted"})
+                context_text = build_context(self.journal.records, self.goal,
+                                             self.capabilities)
+                projected = cumulative + estimate_tokens(context_text)
+                if self.max_total_tokens is not None and \
+                        projected > self.max_total_tokens:
+                    return self.journal.append(RUN_FINISHED, {
+                        "run_id": self.run_id, "answer": "budget exhausted"})
+                response = self.model.turn(index, context_text)
+                usage = self._usage_for(context_text, response)
+                cumulative += usage["input_tokens"] + usage["output_tokens"]
                 self.journal.append(MODEL_TURN, {
                     "run_id": self.run_id, "index": index, "response": response,
+                    "context": context_text, "usage": usage,
                 })
                 if response.get("kind") == "intent":
                     intent_id = f"intent-{index + 1}"
@@ -103,9 +125,21 @@ class Agent:
                 "reason": decision["reason"],
             })
 
+    def _usage_for(self, context_text, response) -> dict:
+        """Provider-reported usage when available, else the deterministic
+        estimate. Keys are never secrets — config lives outside the journal."""
+        reported = getattr(self.model, "last_usage", None)
+        if reported and reported.get("input_tokens") is not None:
+            return {"input_tokens": int(reported["input_tokens"]),
+                    "output_tokens": int(reported.get("output_tokens") or 0)}
+        return {"input_tokens": estimate_tokens(context_text),
+                "output_tokens": estimate_tokens(
+                    json.dumps(response, sort_keys=True))}
+
     def _replay(self) -> dict:
         started = finished = None
         model_turns = 0
+        cumulative_tokens = 0
         last_proposed = None        # intent.proposed awaiting a decision
         admitted_not_executed = None  # decided admit awaiting its effect
         for rec in self.journal.records:
@@ -118,6 +152,9 @@ class Agent:
                 finished = rec
             elif rtype == MODEL_TURN:
                 model_turns += 1
+                usage = payload.get("usage") or {}
+                cumulative_tokens += int(usage.get("input_tokens") or 0) \
+                    + int(usage.get("output_tokens") or 0)
             elif rtype == INTENT_PROPOSED:
                 last_proposed = payload
             elif rtype == INTENT_ADMITTED:
@@ -133,6 +170,7 @@ class Agent:
         return {
             "started": started, "finished": finished,
             "model_turns": model_turns,
+            "cumulative_tokens": cumulative_tokens,
             "pending_intent": last_proposed,
             "admitted_not_executed": admitted_not_executed,
         }

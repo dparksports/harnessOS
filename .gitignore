@@ -1,6 +1,7 @@
 # generated run artifacts (journals, workspaces) — the demo regenerates them
 runs/
 
+.venv/
 __pycache__/
 *.pyc
 

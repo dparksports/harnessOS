@@ -49,9 +49,10 @@ including re-executing the one effect that was admitted but not yet executed
 ## Quickstart
 
 ```bash
-python3 -m unittest discover -s test -v   # 25 tests, full suite
-python3 demo/three_beats.py               # the three-beat kill -9 demo
-python3 src/cli.py replay runs/demo-run/journal.jsonl   # audit trail
+python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
+bash scripts/test.sh                                     # full suite (venv)
+python3 demo/three_beats.py                              # the three-beat kill -9 demo
+python3 src/cli.py replay runs/demo-run/journal.jsonl    # audit trail
 ```
 
 Canned-model runs use a logical clock and a fixed run ID, so two runs produce
@@ -85,6 +86,26 @@ test/              25-test suite (chain integrity, decisions, resume, determinis
 demo/              three-beats.py — real SIGKILL, real resume
 docs/              infographics (SVG)
 ```
+
+## v0.2 — real model, new syscalls, pass-by-reference
+
+- **venv**: all commands run through `.venv/bin/python` (see `SPEC.md` Tooling);
+  dependencies only via pinned `requirements.txt`.
+- **New syscalls**: `read_file` (ranged), `list_dir`, `fetch_url` — gated by the
+  v2 capability model (`allow_read_paths`, `allow_domains`; loopback/link-local
+  hosts denied unless explicitly granted).
+- **Pass-by-reference**: bodies over `INLINE_LIMIT` (2048 B) live in the
+  artifact store; the context gets `ref + 256-char preview`. The journal is
+  never truncated. `src/context.py` assembles the model's working set under an
+  8 KB budget.
+- **Real model**: `OpenAICompatModel` behind the same seam —
+  `python3 src/run.py --scenario demo --model real` with
+  `HARNESSOS_MODEL_BASE_URL` / `HARNESSOS_MODEL_API_KEY` / `HARNESSOS_MODEL_NAME`.
+  One repair retry for invalid output; `max_turns` (20) and optional
+  `max_total_tokens` deschedule runaway runs.
+- **Demo**: `.venv/bin/python demo/research_lite.py` — read a note, fetch an
+  allowed page (3 KB → handle), write a summary; audit trail shows the
+  `domain:` grant.
 
 ## Roadmap
 
