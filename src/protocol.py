@@ -40,6 +40,13 @@ TRAIN_FINISHED = "train.finished"
 # Experience/learning record types (M4)
 RUN_FORKED = "run.forked"
 
+# Believe-pipe record types (M5)
+CLAIM_OBSERVED = "claim.observed"
+CLAIM_VERDICT = "claim.verdict"
+INTENT_ASKED = "intent.asked"
+RUN_WAITING = "run.waiting"
+DECISION_HUMAN = "decision.human"
+
 RECORD_TYPES = frozenset({
     RUN_STARTED, RUN_RESUMED, RUN_SPAWNED, MODEL_TURN,
     INTENT_PROPOSED, INTENT_ADMITTED, INTENT_DENIED,
@@ -47,7 +54,17 @@ RECORD_TYPES = frozenset({
     SCHED_ENQUEUED, SCHED_DEQUEUED, SCHED_COMPLETED,
     REGISTRY_PUBLISHED, TRAIN_STARTED, TRAIN_EPOCH, TRAIN_CHECKPOINT,
     TRAIN_FINISHED, RUN_FORKED,
+    CLAIM_OBSERVED, CLAIM_VERDICT, INTENT_ASKED, RUN_WAITING, DECISION_HUMAN,
 })
+
+
+def claim_id(source_kind: str, source_ref: str, content: str) -> str:
+    """Content address of an observation: provenance is part of the identity —
+    the same bytes from a different source are a different claim."""
+    digest = hashlib.sha256(canonicalize({
+        "source_kind": source_kind, "source_ref": source_ref,
+        "content": content})).hexdigest()
+    return f"sha256:{digest}"
 
 INTENT_KINDS = frozenset({
     "write_file", "read_file", "list_dir", "run_command", "fetch_url",

@@ -103,6 +103,17 @@ def _spawn_decision(intent: dict, caps: dict) -> dict:
 
 
 def decide(intent: dict, capabilities: dict) -> dict:
+    """Public monitor entry: pure decision + policy escalation to `ask` when
+    the run's `ask_on` policy lists this intent kind (M5-3)."""
+    result = _decide_raw(intent, capabilities)
+    ask_on = (capabilities or {}).get("ask_on") or {}
+    if result["decision"] == "deny" \
+            and intent.get("kind") in ask_on.get("intents", []):
+        return {"decision": "ask", "reason": result["reason"]}
+    return result
+
+
+def _decide_raw(intent: dict, capabilities: dict) -> dict:
     caps = capabilities if isinstance(capabilities, dict) else {}
     kind = intent.get("kind")
 

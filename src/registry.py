@@ -16,7 +16,7 @@ from protocol import REGISTRY_PUBLISHED, canonicalize
 
 ARTIFACT_KINDS = frozenset({
     "dataset", "arch_spec", "model", "adapter", "eval_suite", "eval_report",
-    "router", "checkpoint", "skill",
+    "router", "checkpoint", "skill", "fact", "rejected-claim",
 })
 
 
@@ -176,6 +176,20 @@ class Registry:
         if found is None:
             return None
         return self.by_id(found["payload"]["artifact_id"])
+
+    def fact_for_claim(self, claim_id: str):
+        """M5-5: the verified-fact artifact for a claim id, if any."""
+        for art in self.all("fact"):
+            if art["content"].get("claim_id") == claim_id:
+                return art
+        return None
+
+    def rejection_for_claim(self, claim_id: str):
+        """M5-5: a prior rejection for a claim id blocks re-verification."""
+        for art in self.all("rejected-claim"):
+            if art["content"].get("claim_id") == claim_id:
+                return art
+        return None
 
     def all(self, kind: str) -> list:
         """One entry per published NAME. Content addressing means identical

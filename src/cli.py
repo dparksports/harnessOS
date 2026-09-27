@@ -129,10 +129,70 @@ def audit_trail(records):
 def main():
     args = sys.argv[1:]
     if not args or args[0] not in ("replay", "profile", "search",
-                                   "cost-curve"):
+                                   "cost-curve", "approvals", "approve",
+                                   "reject", "facts"):
         sys.exit("usage: python3 src/cli.py replay|profile <journal.jsonl> | "
                  "search <query> [runs_dir] | "
-                 "cost-curve <manual_journal> <skill_journal>")
+                 "cost-curve <manual_journal> <skill_journal> | "
+                 "approvals [runs_dir] | approve|reject <ask_file> | "
+                 "facts [runs_dir]")
+    if args[0] == "facts":
+        from registry import Registry
+        runs_dir = args[1] if len(args) > 1 else "runs"
+        facts = Registry(runs_dir).all("fact")
+        print(f"facts: {len(facts)} verified claims")
+        for art in facts:
+            content = art["content"]
+            print(f"  {art['name'][:34]}  source={content.get('source_ref')} "
+                  f"method={content.get('method')}")
+        sys.exit(0)
+    if args[0] == "approvals":
+        runs_dir = args[1] if len(args) > 1 else "runs"
+        adir = os.path.join(runs_dir, "approvals")
+        if not os.path.isdir(adir):
+            print("approval queue: empty")
+            sys.exit(0)
+        pending = 0
+        for name in sorted(os.listdir(adir)):
+            if not name.endswith(".ask.json"):
+                continue
+            with open(os.path.join(adir, name)) as f:
+                ask = json.load(f)
+            decided = ask.get("decision")
+            status = (f"decided: approved={decided['approved']}"
+                      if decided else "PENDING")
+            print(f"{name}  run={ask['run_id']} intent={ask['intent_id']} "
+                  f"[{ask['intent'].get('kind')}] {status} "
+                  f"reason={ask['reason']}")
+            if not decided:
+                pending += 1
+        print(f"approval queue: {pending} pending")
+        sys.exit(0)
+    if args[0] in ("approve", "reject"):
+        if len(args) != 2:
+            sys.exit(f"usage: python3 src/cli.py {args[0]} <ask_file>")
+        path = args[1]
+        runs_dir = os.path.dirname(os.path.dirname(os.path.abspath(path)))
+        with open(path) as f:
+            ask = json.load(f)
+        from datetime import datetime, timezone
+        ask["decision"] = {"approved": args[0] == "approve", "by": "operator",
+                           "at": datetime.now(timezone.utc).isoformat()}
+        with open(path, "w") as f:
+            json.dump(ask, f, indent=1)
+        from ledger import Ledger
+        from protocol import DECISION_HUMAN
+        journal = Ledger(os.path.join(runs_dir, "system.journal.jsonl"))
+        journal.open()
+        journal.append(DECISION_HUMAN, {
+            "ask_file": os.path.basename(path), "run_id": ask["run_id"],
+            "intent_id": ask.get("intent_id"),
+            "claim_id": ask.get("claim_id"),
+            "approved": ask["decision"]["approved"]})
+        journal.close()
+        target = ask.get("intent_id") or f"claim {ask.get('claim_id', '')[:21]}"
+        print(f"{args[0]}d ask for run {ask['run_id']} target {target}")
+        sys.exit(0)
     if args[0] == "search":
         from memory import MemoryIndex
         query = args[1]

@@ -183,6 +183,31 @@ Runs stop being isolated events — the OS accumulates experience:
   (fewer turns, no model calls in the inner steps).
 - **Demo**: `.venv/bin/python demo/experience_demo.py` — five beats end to end.
 
+## Milestone 5 — the believe pipe
+
+The OS governs *two* pipes now: the write pipe (M0) and the believe pipe.
+
+- **Claims with provenance**: every fetched page and externally-read file is
+  journaled as a `claim.observed` record with a content-addressed claim id
+  (`sha256` over source + body) — provenance is part of the identity.
+- **Verifier chains** (`src/verifiers.py`): `schema_check` → `size_sanity` →
+  `spot_reexec` per source kind; `registered_source` short-circuits for
+  trusted sources. Verdicts (`verified / rejected / quarantined`) are
+  journaled with their method.
+- **[FACTS] vs [QUARANTINE]**: verified claims enter the model's context;
+  quarantined claims appear only as `claim … — content withheld` lines. The
+  journal keeps everything; the asymmetry is in what the model sees.
+- **The approval queue**: `ask_on` policy escalates denials to `ask`; runs
+  park (`run.waiting`, outcome `waiting`) until an operator runs
+  `cli.py approvals` + `approve|reject` — decisions are journaled as
+  `decision.human`.
+- **Facts as artifacts** (M5-5): verified claims publish to the registry and
+  are memoized by claim id — other runs get `fact-cache` verification for
+  free; rejected claims can't be laundered by refetching.
+- **Demo**: `.venv/bin/python demo/poison_demo.py` — a live prompt-injection
+  attempt contained structurally: claim quarantined, injected command denied,
+  unfaithful source rejected, human approval accountable.
+
 ## Roadmap
 
 ![Roadmap](docs/roadmap.svg)

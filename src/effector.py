@@ -342,6 +342,23 @@ class Effector:
         receipt.update(self._body_payload(intent_id, "fetch", data))
         return receipt
 
+    def reobserve(self, source_kind: str, source_ref: str):
+        """Re-observation for the believe pipe's spot_reexec verifier (M5-1).
+        Returns content text or None."""
+        if source_kind == "web":
+            try:
+                req = urllib.request.Request(
+                    source_ref, headers={"User-Agent": "harnessOS/0.2"})
+                with urllib.request.urlopen(req, timeout=10) as resp:
+                    return resp.read(MAX_FETCH_BODY + 1).decode(
+                        "utf-8", errors="replace")
+            except Exception:  # noqa: BLE001 — verifier handles failures
+                return None
+        if source_kind == "file-external" and os.path.isfile(source_ref):
+            with open(source_ref) as f:
+                return f.read()
+        return None
+
     def _body_payload(self, intent_id: str, label: str, data: bytes) -> dict:
         """Pass-by-reference rule (SPEC v2): bodies at or under INLINE_LIMIT
         stay inline; larger bodies are stored whole under artifacts/ and the

@@ -5,7 +5,9 @@ never touches the filesystem except through the effector. Resume = replay the
 journal, reprocess dangling work, continue at the next model turn.
 """
 
+import hashlib
 import json
+import os
 
 from context import build_context
 from effector import Effector
@@ -13,8 +15,10 @@ from ledger import Ledger
 from model import estimate_tokens
 from monitor import decide
 from protocol import (
-    EFFECT_EXECUTED, INTENT_ADMITTED, INTENT_DENIED, INTENT_PROPOSED,
-    MODEL_TURN, RUN_FINISHED, RUN_RESUMED, RUN_SPAWNED, RUN_STARTED,
+    CLAIM_OBSERVED, CLAIM_VERDICT, DECISION_HUMAN, EFFECT_EXECUTED,
+    INTENT_ADMITTED, INTENT_ASKED, INTENT_DENIED, INTENT_PROPOSED, MODEL_TURN,
+    RUN_FINISHED, RUN_RESUMED, RUN_SPAWNED, RUN_STARTED, RUN_WAITING,
+    claim_id as compute_claim_id,
 )
 
 
@@ -55,10 +59,17 @@ class Agent:
                     "from_seq": self.journal.cursor - 1,
                 })
 
+            # human decisions on quarantined claims land before anything else
+            self._apply_human_claim_verdicts()
+
             # Reprocess dangling work left by a crash (SPEC.md resume semantics)
             if state["pending_intent"] is not None:
                 pending = state["pending_intent"]
-                self._process_intent(pending["intent"], pending["intent_id"])
+                receipt = self._process_intent(pending["intent"],
+                                               pending["intent_id"])
+                if receipt and receipt.get("__waiting__"):
+                    return {"__waiting__": True,
+                            "intent_id": pending["intent_id"]}
             elif state["admitted_not_executed"] is not None:
                 dangling = state["admitted_not_executed"]
                 receipt = self.effector.execute(dangling["intent"],
@@ -87,6 +98,9 @@ class Agent:
                     receipt = self._process_intent(
                         {"kind": "memory.recall", "query": self.goal},
                         f"recall-{index}")
+                    if receipt and receipt.get("__waiting__"):
+                        return {"__waiting__": True,
+                                "intent_id": f"recall-{index}"}
                     if receipt:
                         memory_hits = receipt.get("hits")
                 if index >= self.max_turns:
@@ -110,7 +124,10 @@ class Agent:
                 })
                 if response.get("kind") == "intent":
                     intent_id = f"intent-{index + 1}"
-                    self._process_intent(response["intent"], intent_id)
+                    receipt = self._process_intent(response["intent"],
+                                                   intent_id)
+                    if receipt and receipt.get("__waiting__"):
+                        return {"__waiting__": True, "intent_id": intent_id}
                     index += 1
                 elif response.get("kind") == "final":
                     return self.journal.append(RUN_FINISHED, {
@@ -130,6 +147,39 @@ class Agent:
             "run_id": self.run_id, "intent_id": intent_id, "intent": intent,
         })
         decision = decide(intent, self.capabilities)
+        if decision["decision"] == "ask":
+            # M5-3: the monitor escalated to the human. Journal the ask,
+            # park the run, and let the approval queue decide.
+            ask_id, created = self._file_ask(intent_id, intent,
+                                             decision["reason"])
+            if created:
+                self.journal.append(INTENT_ASKED, {
+                    "run_id": self.run_id, "intent_id": intent_id,
+                    "intent": intent, "reason": decision["reason"]})
+            prior = self._ask_decision(intent_id)
+            if prior is True:
+                self.journal.append(INTENT_ADMITTED, {
+                    "run_id": self.run_id, "intent_id": intent_id,
+                    "capability": "human-approved",
+                    "reason": "approved via approval queue"})
+                receipt = self.effector.execute(intent, intent_id,
+                                                run_id=self.run_id)
+                self.journal.append(EFFECT_EXECUTED, {
+                    "run_id": self.run_id, "intent_id": intent_id,
+                    "receipt": receipt,
+                })
+                self._maybe_claim(intent, receipt, intent_id)
+                return receipt
+            if prior is False:
+                self.journal.append(INTENT_DENIED, {
+                    "run_id": self.run_id, "intent_id": intent_id,
+                    "reason": "rejected by human"})
+                return None
+            if prior is None:
+                self.journal.append(RUN_WAITING, {
+                    "run_id": self.run_id, "on": ask_id})
+            return {"__waiting__": True, "intent_id": intent_id,
+                    "reason": decision["reason"]}
         if decision["decision"] == "admit":
             self.journal.append(INTENT_ADMITTED, {
                 "run_id": self.run_id, "intent_id": intent_id,
@@ -142,6 +192,9 @@ class Agent:
             else:
                 receipt = self.effector.execute(intent, intent_id,
                                                 run_id=self.run_id)
+                waiting = self._maybe_claim(intent, receipt, intent_id)
+                if waiting:
+                    return waiting
             self.journal.append(EFFECT_EXECUTED, {
                 "run_id": self.run_id, "intent_id": intent_id,
                 "receipt": receipt,
@@ -184,6 +237,10 @@ class Agent:
                 return {"kind": "skill_run", "steps_executed": executed,
                         "answer": inner.get("answer")}
             receipt = self._process_intent(inner["intent"], inner_id)
+            if receipt and receipt.get("__waiting__"):
+                return {"kind": "skill_run", "__waiting__": True,
+                        "error": "inner step waiting approval",
+                        "steps_executed": executed}
             if receipt is None:
                 return {"kind": "skill_run",
                         "error": f"inner step {i + 1} denied",
@@ -195,6 +252,181 @@ class Agent:
             "reason": decision["reason"],
         })
         return None
+
+    def _maybe_claim(self, intent: dict, receipt: dict, intent_id: str):
+        """The believe pipe (M5): observations from outside the run's own
+        authorship are journaled as claims with provenance. Claim content is
+        data — it is recorded, never executed. Returns a waiting marker when
+        the claim itself needs a human decision (ask_on.claims)."""
+        kind = receipt.get("kind")
+        if kind == "fetch_url":
+            source_kind, source_ref = "web", receipt.get("url")
+        elif kind == "read_file" and \
+                str(intent.get("path", "")).startswith("/"):
+            source_kind, source_ref = "file-external", intent.get("path")
+        else:
+            return None  # run-authored work is its own provenance
+        content = receipt.get("content")
+        if content is None and receipt.get("ref"):
+            artifact = os.path.join(self.effector.workspace, receipt["ref"])
+            content = open(artifact).read() if os.path.exists(artifact) \
+                else None
+        if content is None:
+            return None
+        cid = compute_claim_id(source_kind, source_ref, content)
+        policy = (self.capabilities.get("trust") or {}).get(source_kind,
+                                                            "quarantine")
+        claim = {"source_kind": source_kind, "source_ref": source_ref}
+        reobserve = lambda ref: self.effector.reobserve(source_kind, ref) \
+            if self.effector is not None else None
+        fact = None
+        if self.run_manager is not None:
+            # M5-5: verified facts are memoized by claim id; rejections too.
+            fact = self.run_manager.registry.fact_for_claim(cid)
+            if fact is None and \
+                    self.run_manager.registry.rejection_for_claim(cid):
+                verdict = {"verdict": "rejected", "method": "prior-rejection",
+                           "details": "this claim was previously rejected"}
+                self._journal_claim(cid, intent_id, source_kind, source_ref,
+                                    content, verdict)
+                return None
+        if fact is not None:
+            verdict = {"verdict": "verified", "method": "fact-cache",
+                       "details": {"fact_id": fact["artifact_id"]}}
+        elif policy == "verify":
+            from verifiers import run_chain
+            verdict = run_chain(source_kind, claim, content,
+                                reobserve=reobserve,
+                                trusted=self.capabilities.get(
+                                    "trusted_sources") or [])
+        elif policy == "trusted":
+            from verifiers import run_chain
+            verdict = run_chain(source_kind, claim, content,
+                                reobserve=reobserve,
+                                trusted=self.capabilities.get(
+                                    "trusted_sources") or [],
+                                trusted_policy=True)
+        else:
+            verdict = {"verdict": "quarantined", "method": "policy-default",
+                       "details": {"policy": policy}}
+        self.journal.append(CLAIM_OBSERVED, {
+            "run_id": self.run_id, "claim_id": cid, "intent_id": intent_id,
+            "source_kind": source_kind, "source_ref": source_ref,
+            "bytes": len(content)})
+        self.journal.append(CLAIM_VERDICT, {
+            "run_id": self.run_id, "claim_id": cid, **verdict})
+        if verdict["verdict"] == "verified" and self.run_manager is not None:
+            # M5-5: publish the fact so other runs skip re-verification
+            self.run_manager.registry.register(
+                "fact", f"fact:{cid}",
+                {"claim_id": cid, "source_kind": source_kind,
+                 "source_ref": source_ref, "method": verdict["method"]},
+                created_by=self.run_id)
+        if verdict["verdict"] == "rejected" and self.run_manager is not None:
+            self.run_manager.registry.register(
+                "rejected-claim", f"rejected:{cid}",
+                {"claim_id": cid, "source_ref": source_ref,
+                 "method": verdict["method"]}, created_by=self.run_id)
+        # ask_on.claims: a quarantined claim can be escalated to the human
+        if verdict["verdict"] == "quarantined" and \
+                (self.capabilities.get("ask_on") or {}).get("claims") and \
+                self.run_manager is not None:
+            ask_id, created = self._file_claim_ask(cid, source_ref)
+            prior = self._claim_ask_decision(cid)
+            if prior is True:
+                self.journal.append(CLAIM_VERDICT, {
+                    "run_id": self.run_id, "claim_id": cid,
+                    "verdict": "verified", "method": "human-approved",
+                    "details": {"by": "operator"}})
+                return None
+            if prior is None:
+                self.journal.append(RUN_WAITING, {
+                    "run_id": self.run_id, "on": ask_id})
+                return {"__waiting__": True, "claim_id": cid}
+        return None
+
+    def _journal_claim(self, cid, intent_id, source_kind, source_ref,
+                       content, verdict):
+        self.journal.append(CLAIM_OBSERVED, {
+            "run_id": self.run_id, "claim_id": cid, "intent_id": intent_id,
+            "source_kind": source_kind, "source_ref": source_ref,
+            "bytes": len(content)})
+        self.journal.append(CLAIM_VERDICT, {
+            "run_id": self.run_id, "claim_id": cid, **verdict})
+
+    def _file_claim_ask(self, cid: str, source_ref: str):
+        adir = os.path.join(self.run_manager.runs_dir, "approvals")
+        os.makedirs(adir, exist_ok=True)
+        path = os.path.join(adir, f"{self.run_id}.claim-{cid[:16]}.ask.json")
+        created = not os.path.exists(path)
+        if created:
+            with open(path, "w") as f:
+                json.dump({"run_id": self.run_id, "claim_id": cid,
+                           "source_ref": source_ref,
+                           "reason": "quarantined claim"}, f, indent=1)
+        return os.path.basename(path), created
+
+    def _claim_ask_decision(self, cid: str):
+        path = os.path.join(self.run_manager.runs_dir, "approvals",
+                            f"{self.run_id}.claim-{cid[:16]}.ask.json")
+        if not os.path.exists(path):
+            return None
+        with open(path) as f:
+            decision = json.load(f).get("decision")
+        return None if decision is None else decision.get("approved")
+
+    def _apply_human_claim_verdicts(self) -> None:
+        """On resume: a human-approved claim ask flips the latest quarantined
+        verdict to verified (journaled, like every decision)."""
+        if self.run_manager is None:
+            return
+        latest = {}
+        for rec in self.journal.records:
+            payload = rec["payload"]
+            if rec["type"] == CLAIM_OBSERVED:
+                latest.setdefault(payload["claim_id"], "quarantined")
+            elif rec["type"] == CLAIM_VERDICT:
+                latest[payload["claim_id"]] = payload["verdict"]
+        for cid, verdict in latest.items():
+            if verdict != "quarantined":
+                continue
+            ask_path = os.path.join(self.run_manager.runs_dir, "approvals",
+                                    f"{self.run_id}.claim-{cid[:16]}"
+                                    f".ask.json")
+            if not os.path.exists(ask_path):
+                continue
+            with open(ask_path) as f:
+                decision = json.load(f).get("decision")
+            if decision and decision.get("approved"):
+                self.journal.append(CLAIM_VERDICT, {
+                    "run_id": self.run_id, "claim_id": cid,
+                    "verdict": "verified", "method": "human-approved",
+                    "details": {"by": decision.get("by", "operator")}})
+
+    def _ask_path(self, intent_id: str) -> str:
+        return os.path.join(self.run_manager.runs_dir, "approvals",
+                            f"{self.run_id}.{intent_id}.ask.json")
+
+    def _file_ask(self, intent_id: str, intent: dict, reason: str):
+        """Write the pending ask (idempotent). Returns (ask_id, created)."""
+        adir = os.path.join(self.run_manager.runs_dir, "approvals")
+        os.makedirs(adir, exist_ok=True)
+        path = self._ask_path(intent_id)
+        created = not os.path.exists(path)
+        if created:
+            with open(path, "w") as f:
+                json.dump({"run_id": self.run_id, "intent_id": intent_id,
+                           "intent": intent, "reason": reason}, f, indent=1)
+        return os.path.basename(path), created
+
+    def _ask_decision(self, intent_id: str):
+        """None = undecided, True = approved, False = rejected."""
+        path = self._ask_path(intent_id)
+        if not os.path.exists(path):
+            return None
+        with open(path) as f:
+            decision = json.load(f).get("decision")
+        return None if decision is None else decision.get("approved")
 
     def _usage_for(self, context_text, response) -> dict:
         """Provider-reported usage when available, else the deterministic

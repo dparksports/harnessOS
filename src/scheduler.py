@@ -267,9 +267,14 @@ class RunManager:
                 run_manager=self)
             try:
                 finished = agent.run()
-                answer = finished["payload"]["answer"]
-                outcome = ("budget_exhausted" if "budget" in answer
-                           else "finished")
+                if isinstance(finished, dict) and finished.get("__waiting__"):
+                    answer = (f"waiting for approval: "
+                              f"{finished.get('intent_id')}")
+                    outcome = "waiting"
+                else:
+                    answer = finished["payload"]["answer"]
+                    outcome = ("budget_exhausted" if "budget" in answer
+                               else "finished")
             except Exception as e:  # noqa: BLE001 — isolation is the point
                 answer = f"{type(e).__name__}: {e}"
                 outcome = "failed"

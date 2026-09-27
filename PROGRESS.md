@@ -2,8 +2,8 @@
 
 Prompt chains: `prompts/` (M0: P0–P6), `prompts/v0.2/` (V0–V4),
 `prompts/m1/` (M1-0…M1-5), `prompts/m3/` (M3-0…M3-6), `prompts/m4/`
-(M4-0…M4-6), `prompts/m5/` (written, not yet executed). Executed in order;
-acceptance = commands exit 0.
+(M4-0…M4-6), `prompts/m5/` (M5-0…M5-6), `prompts/m6/` (written, not yet
+executed). Executed in order; acceptance = commands exit 0.
 
 | Milestone | Status |
 |---|---|
@@ -11,9 +11,43 @@ acceptance = commands exit 0.
 | v0.2 — real model, syscalls, pass-by-reference | complete, pushed |
 | M1 — many runs, bounded | complete, pushed |
 | M3 — the model subsystem | complete, pushed |
-| M4 — experience and learning | complete |
-| M5 — the believe pipe (formerly sketched as M2) | prompts written, not yet executed |
-| M2 — believe pipe concept | folded into M5's numbering |
+| M4 — experience and learning | complete, pushed |
+| M5 — the believe pipe | complete |
+| M6 — the platform | prompts written, not yet executed |
+
+## Milestone 5 close-out
+
+- **M5-0**: claims with provenance — `claim.observed` /
+  `claim.verdict` records; content-addressed claim ids (source + body);
+  workspace-authored reads are not claims; trust policy defaults to
+  `quarantine` (fail closed).
+- **M5-1**: `src/verifiers.py` — chains per source kind
+  (schema_check → size_sanity → spot_reexec; registered_source short-circuit
+  under the `trusted` policy); verdicts journaled with their method.
+- **M5-2**: context split — `[FACTS]` for verified claims and run-authored
+  effects, `[QUARANTINE]` with bytes withheld for unverified claims;
+  profiler attributes both categories. Sections emit only when populated.
+- **M5-3**: the approval queue — `ask_on` policy escalates monitor denials to
+  `ask` (monitor stays pure: the wrapper is policy-driven); `intent.asked` +
+  `run.waiting` records; ask files under `runs/approvals/`;
+  `cli.py approvals | approve | reject` journals `decision.human`; resume
+  requires re-scheduling (a waiting run leaves the queue).
+- **M5-4**: injection resistance — poisoned content journaled but withheld
+  from context; injected curl denied by the write pipe; unfaithful source
+  rejected by spot re-exec; human-approved poison is accountable (the
+  decision is on the record).
+- **M5-5**: facts as artifacts — verified claims publish as `fact` artifacts
+  memoized by claim id (`fact-cache` verification across runs); rejected
+  claim ids block laundering (`prior-rejection`); `cli.py facts` audit view.
+- **M5-6**: `demo/poison_demo.py` — attack contained, tamper rejected, human
+  approval accountable, chains verified.
+- **Bugs caught during the chain**: a monkeypatch spy revealed
+  `_ask_decision` was called with the ask-file basename instead of the intent
+  id (doubled path → verdict never found); claim ask files carry no
+  `intent_id` and the CLI assumed it did.
+- **Acceptance:** 140 tests green; all six demos PASS.
+
+# Milestone 0 record (original build journal)
 
 ## Milestone 4 close-out
 

@@ -46,35 +46,75 @@ def _record_line(rec: dict):
 def build_context(records, goal: str, capabilities: dict,
                   budget: int = BUDGET_DEFAULT, memory_hits=None) -> str:
     """Sections carry [MARKERS] so the profiler can attribute input tokens.
-    Pinned goal + capabilities first, then newest-first journal lines, plus
-    recalled memory hits when the run holds the allow_memory grant."""
+    The believe pipe (M5): effects with a verified claim land in [FACTS];
+    quarantined/rejected claims appear in [QUARANTINE] with their bytes
+    withheld from the context entirely."""
     header = (f"[GOAL]\ngoal: {goal}\n"
               f"[CAPABILITIES]\ncapabilities: "
               f"{json.dumps(capabilities, sort_keys=True)}\n")
-    results, history = [], []
+
+    # claim verdicts: intent_id -> {claim_id, source_ref, verdict}
+    claims = {}
     for rec in records:
+        payload = rec["payload"]
+        if rec["type"] == "claim.observed":
+            entry = claims.setdefault(payload.get("intent_id"), {})
+            entry["claim_id"] = payload.get("claim_id")
+            entry["source_ref"] = payload.get("source_ref")
+            entry.setdefault("verdict", None)
+        elif rec["type"] == "claim.verdict":
+            for entry in claims.values():
+                if entry.get("claim_id") == payload.get("claim_id") \
+                        and entry.get("verdict") is None:
+                    entry["verdict"] = payload.get("verdict")
+
+    results, facts, quarantine, history = [], [], [], []
+    for rec in records:
+        if rec["type"] in ("claim.observed", "claim.verdict"):
+            continue  # represented through their effects
         line = _record_line(rec)
         if line is None:
             continue
-        (results if rec["type"] == "effect.executed" else history).append(line)
-    lines = results[::-1] + history[::-1]  # newest first, results before history
+        if rec["type"] == "effect.executed":
+            entry = claims.get(rec["payload"].get("intent_id"))
+            if entry and entry.get("verdict") in ("quarantined", "rejected"):
+                quarantine.append(
+                    f"claim {str(entry['claim_id'])[:21]} from "
+                    f"{entry['source_ref']} — {entry['verdict']}, "
+                    f"content withheld")
+                continue
+            if entry and entry.get("verdict") == "verified":
+                facts.append(f"verified claim: {line}")
+                continue
+            results.append(line)
+        elif rec["type"] == "intent.denied":
+            history.append(line)
+        elif rec["type"] == "run.finished":
+            history.append(line)
+        else:
+            history.append(line)
 
     memory_lines = [f"run={hit['run_id']} seq={hit['seq']}: {hit['snippet']}"
                     for hit in (memory_hits or [])]
 
-    size = len(header) + len("[RESULTS]\n") + len("[HISTORY]\n")
-    kept_memory, kept_results, kept_history = [], [], []
-    for bucket, pool in ((kept_memory, memory_lines),
-                         (kept_results, results[::-1]),
-                         (kept_history, history[::-1])):
+    size = (len(header) + len("[MEMORY]\n") + len("[RESULTS]\n")
+            + len("[FACTS]\n") + len("[QUARANTINE]\n") + len("[HISTORY]\n"))
+    buckets_raw = []
+    for marker, pool in (("[MEMORY]", memory_lines[::-1]),
+                         ("[RESULTS]", results[::-1]),
+                         ("[FACTS]", facts[::-1]),
+                         ("[QUARANTINE]", quarantine[::-1]),
+                         ("[HISTORY]", history[::-1])):
+        kept = []
         for line in pool:
             if size + len(line) + 1 > budget - 1:
                 continue
             size += len(line) + 1
-            bucket.append(line)
+            kept.append(line)
+        buckets_raw.append((marker, kept))
+
     text = header
-    if kept_memory:
-        text += "[MEMORY]\n" + "\n".join(kept_memory) + "\n"
-    text += "[RESULTS]\n" + "\n".join(kept_results)
-    text += "\n[HISTORY]\n" + "\n".join(kept_history)
+    for marker, kept in buckets_raw:
+        if kept:
+            text += marker + "\n" + "\n".join(kept) + "\n"
     return text[:budget]
