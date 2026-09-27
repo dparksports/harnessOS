@@ -25,6 +25,39 @@ from registry import Registry
 from trainer import ToyTrainer
 
 
+def _subst(value, params):
+    """Recursive {{name}} substitution (same templating rules as skills)."""
+    if isinstance(value, str):
+        for key, val in (params or {}).items():
+            value = value.replace("{{%s}}" % key, str(val))
+        return value
+    if isinstance(value, list):
+        return [_subst(v, params) for v in value]
+    if isinstance(value, dict):
+        return {k: _subst(v, params) for k, v in value.items()}
+    return value
+
+
+def _build_steps(manifest, params):
+    steps = []
+    for step in manifest.get("steps", []):
+        if step.get("kind") == "skill":
+            steps.append({"kind": "intent",
+                          "intent": {"kind": "skill.run",
+                                     "skill_name": step["skill"],
+                                     "params": _subst(step.get("params", {}),
+                                                      params)},
+                          "_id": f"wf-{step['name']}.1"})
+        else:
+            for n, intent in enumerate(step.get("intents", []), 1):
+                steps.append({"kind": "intent",
+                              "intent": _subst(intent, params),
+                              "_id": f"wf-{step['name']}.{n}"})
+    steps.append({"kind": "final",
+                  "answer": f"workflow {manifest['name']} complete"})
+    return steps
+
+
 class RunSpec:
     def __init__(self, goal, capabilities, model=None, steps=None, run_id=None,
                  clock=None, max_turns=20, max_total_tokens=None,
@@ -50,8 +83,13 @@ class RunManager:
     by the run_all() loop until the queue drains.
     """
 
-    def __init__(self, runs_dir, max_workers=1):
-        self.runs_dir = os.path.abspath(runs_dir)
+    def __init__(self, runs_dir, max_workers=1, project=None):
+        if project:
+            base = os.path.join(runs_dir, "projects", project)
+        else:
+            base = runs_dir
+        self.runs_dir = os.path.abspath(base)
+        self.project = project
         os.makedirs(self.runs_dir, exist_ok=True)
         self.sysj = Ledger(os.path.join(self.runs_dir, "system.journal.jsonl"))
         self.max_workers = max_workers
@@ -243,6 +281,54 @@ class RunManager:
         self._fork_prefix_turns[child] = prefix_turns
         return child
 
+    def _applied_capabilities(self, spec: RunSpec) -> dict:
+        """The spec's capabilities plus the run's journaled grant history
+        (M6-4): grants are events; the journal is the authority. The reload
+        shares the append lock — a concurrent reload truncating the shared
+        records view would corrupt seq numbering."""
+        caps = dict(spec.capabilities)
+        with self._lock:
+            self.sysj.reload()
+            for rec in self.sysj.records:
+                payload = rec["payload"]
+                if rec["type"] == "grant.granted" \
+                        and payload.get("run_id") == spec.run_id:
+                    caps.update(payload.get("capabilities") or {})
+                elif rec["type"] == "grant.revoked" \
+                        and payload.get("run_id") == spec.run_id:
+                    caps.pop(payload.get("capability_key"), None)
+        return caps
+
+    def run_workflow(self, manifest_name, params, parent_run_id="workflow") \
+            -> str:
+        """M6-1: execute a registered manifest as a governed multi-run plan.
+        The supervisor's capabilities are exactly what the manifest declares
+        — the monitor enforces every step against them."""
+        from manifest import check_coverage, validate_manifest
+        art = self.registry.by_name(manifest_name)
+        if art is None or art["kind"] != "workflow":
+            raise ValueError(f"unknown workflow {manifest_name!r}")
+        manifest = art["content"]
+        validate_manifest(manifest)
+        check_coverage(manifest)
+        missing = [i for i in manifest.get("inputs", [])
+                   if i not in (params or {})]
+        if missing:
+            raise ValueError(f"missing workflow params: {missing}")
+        import hashlib
+        from protocol import canonicalize
+        params_hash = hashlib.sha256(
+            canonicalize(params or {})).hexdigest()[:12]
+        run_id = f"{parent_run_id}.wf-{manifest['name']}-{params_hash}"
+        spec = RunSpec(goal=f"workflow {manifest['name']}",
+                       capabilities=manifest.get("capabilities_required", {}),
+                       steps=_build_steps(manifest, params),
+                       run_id=run_id, job_kind="workflow")
+        spec.outputs = [_subst(o, params) for o in manifest.get("outputs", [])]
+        spec.params = params
+        spec.parent_run_id = parent_run_id
+        return self.submit(spec)
+
     def _execute(self, spec: RunSpec) -> str:
         with self._lock:
             self.sysj.append(SCHED_DEQUEUED, {
@@ -257,7 +343,7 @@ class RunManager:
                 journal_path=os.path.join(run_dir, "journal.jsonl"),
                 run_id=spec.run_id,
                 goal=spec.goal,
-                capabilities=dict(spec.capabilities),
+                capabilities=self._applied_capabilities(spec),
                 model=spec.model,
                 workspace=os.path.join(run_dir, "workspace"),
                 clock=spec.clock,
@@ -275,6 +361,13 @@ class RunManager:
                     answer = finished["payload"]["answer"]
                     outcome = ("budget_exhausted" if "budget" in answer
                                else "finished")
+                    if spec.job_kind == "workflow":
+                        missing = [o for o in getattr(spec, "outputs", [])
+                                   if not os.path.exists(
+                                       os.path.join(run_dir, "workspace", o))]
+                        if missing:
+                            answer = f"missing outputs: {missing}"
+                            outcome = "failed"
             except Exception as e:  # noqa: BLE001 — isolation is the point
                 answer = f"{type(e).__name__}: {e}"
                 outcome = "failed"

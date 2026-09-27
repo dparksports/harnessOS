@@ -51,7 +51,21 @@ class Effector:
             return self._memory_recall(intent)
         if kind == "run.fork":
             return self._fork(intent)
+        if kind == "package.install":
+            return self._package_install(intent, run_id)
         raise ValueError(f"effector cannot execute intent kind: {kind!r}")
+
+    def _package_install(self, intent: dict, run_id) -> dict:
+        if self.run_manager is None:
+            return {"kind": "package_install",
+                    "error": "no run manager attached"}
+        try:
+            result = self.run_manager.registry.install_package(
+                intent["package"], installer_run_id=run_id or "unknown")
+        except ValueError as e:
+            return {"kind": "package_install", "error": str(e)}
+        return {"kind": "package_install", "skill_id": result["skill_id"],
+                "deduped": result["deduped"]}
 
     def _fork(self, intent: dict) -> dict:
         """Time travel: derive a new run from a prefix of an old one. The

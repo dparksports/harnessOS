@@ -130,7 +130,8 @@ def main():
     args = sys.argv[1:]
     if not args or args[0] not in ("replay", "profile", "search",
                                    "cost-curve", "approvals", "approve",
-                                   "reject", "facts"):
+                                   "reject", "facts", "serve", "ps", "logs",
+                                   "cat", "grant", "revoke", "projects"):
         sys.exit("usage: python3 src/cli.py replay|profile <journal.jsonl> | "
                  "search <query> [runs_dir] | "
                  "cost-curve <manual_journal> <skill_journal> | "
@@ -192,6 +193,80 @@ def main():
         journal.close()
         target = ask.get("intent_id") or f"claim {ask.get('claim_id', '')[:21]}"
         print(f"{args[0]}d ask for run {ask['run_id']} target {target}")
+        sys.exit(0)
+    if args[0] == "serve":
+        from server import serve
+        manifest_name = args[1]
+        port = int(args[args.index("--port") + 1]) if "--port" in args \
+            else 8910
+        runs_dir = args[args.index("--runs-dir") + 1] \
+            if "--runs-dir" in args else "runs"
+        serve(manifest_name, runs_dir, port).serve_forever()
+        sys.exit(0)
+    if args[0] == "ps":
+        runs_dir = args[1] if len(args) > 1 else "runs"
+        sysj_path = os.path.join(runs_dir, "system.journal.jsonl")
+        runs = {}
+        if os.path.exists(sysj_path):
+            with open(sysj_path) as f:
+                for line in f:
+                    if not line.strip():
+                        continue
+                    rec = json.loads(line)
+                    p = rec["payload"]
+                    if rec["type"] == "sched.completed":
+                        runs[p["run_id"]] = p
+        for run_id, p in sorted(runs.items()):
+            print(f"{run_id:<28} {p.get('outcome', '?'):<12} "
+                  f"tokens={p.get('tokens_in', 0)}/{p.get('tokens_out', 0)}")
+        sys.exit(0)
+    if args[0] == "logs":
+        path = os.path.join(args[1], "journal.jsonl")
+        with open(path) as f:
+            records = [json.loads(line) for line in f if line.strip()]
+        for rec in records:
+            print(f"{rec['seq']:>4}  {rec['type']:<17} {summarize(rec)}")
+        sys.exit(0)
+    if args[0] == "cat":
+        artifact = args[2]
+        if ".." in artifact or artifact.startswith("/"):
+            sys.exit("refusing path escape")
+        path = os.path.join(args[1], "workspace", artifact)
+        with open(path) as f:
+            print(f.read())
+        sys.exit(0)
+    if args[0] in ("grant", "revoke"):
+        runs_dir = args[1]
+        run_id = args[2]
+        from ledger import Ledger
+        from protocol import GRANT_GRANTED, GRANT_REVOKED
+        journal = Ledger(os.path.join(runs_dir, "system.journal.jsonl"))
+        journal.open()
+        if args[0] == "grant":
+            capabilities = json.loads(args[3])
+            journal.append(GRANT_GRANTED, {"run_id": run_id,
+                                           "capabilities": capabilities,
+                                           "by": "operator"})
+            print(f"granted {capabilities} to {run_id}")
+        else:
+            journal.append(GRANT_REVOKED, {"run_id": run_id,
+                                           "capability_key": args[3],
+                                           "by": "operator"})
+            print(f"revoked {args[3]} from {run_id}")
+        journal.close()
+        sys.exit(0)
+    if args[0] == "projects":
+        runs_dir = args[1] if len(args) > 1 else "runs"
+        base = os.path.join(runs_dir, "projects")
+        if not os.path.isdir(base):
+            print("projects: none")
+            sys.exit(0)
+        for name in sorted(os.listdir(base)):
+            pdir = os.path.join(base, name)
+            count = sum(1 for n in os.listdir(pdir)
+                        if os.path.isfile(os.path.join(
+                            pdir, n, "journal.jsonl")))
+            print(f"{name}: {count} runs")
         sys.exit(0)
     if args[0] == "search":
         from memory import MemoryIndex

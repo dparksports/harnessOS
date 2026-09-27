@@ -2,8 +2,9 @@
 
 Prompt chains: `prompts/` (M0: P0–P6), `prompts/v0.2/` (V0–V4),
 `prompts/m1/` (M1-0…M1-5), `prompts/m3/` (M3-0…M3-6), `prompts/m4/`
-(M4-0…M4-6), `prompts/m5/` (M5-0…M5-6), `prompts/m6/` (written, not yet
-executed). Executed in order; acceptance = commands exit 0.
+(M4-0…M4-6), `prompts/m5/` (M5-0…M5-6), `prompts/m6/` (M6-0…M6-6),
+`prompts/m7/` (written, not yet executed). Executed in order; acceptance =
+commands exit 0.
 
 | Milestone | Status |
 |---|---|
@@ -12,8 +13,37 @@ executed). Executed in order; acceptance = commands exit 0.
 | M1 — many runs, bounded | complete, pushed |
 | M3 — the model subsystem | complete, pushed |
 | M4 — experience and learning | complete, pushed |
-| M5 — the believe pipe | complete |
-| M6 — the platform | prompts written, not yet executed |
+| M5 — the believe pipe | complete, pushed |
+| M6 — the platform | complete |
+| M7 — the fast path | prompts written, not yet executed |
+
+## Milestone 6 close-out
+
+- **M6-0**: `src/manifest.py` — workflow manifest validation + the coverage
+  check that dry-runs every literal step through the real monitor.
+- **M6-1**: the workflow engine — `RunManager.run_workflow` executes
+  manifests as governed runs (`wf-<step>.<n>` intent ids via `_id` hints in
+  canned steps, output existence checks, params-hashed run ids).
+- **M6-2**: skill packages — checksum-verified install, export/install
+  round-trips yielding identical artifact ids, upgrades append.
+- **M6-3**: `src/server.py` — `POST /run` endpoints over localhost; every
+  request becomes a governed run; structured errors; params-hashed run ids
+  keep concurrent requests distinct.
+- **M6-4**: the operator console — `ps | logs | cat | grant | revoke`;
+  capability grants are journaled events applied to future runs.
+- **M6-5**: projects — `RunManager(project=...)` namespaces runs, registry,
+  approvals, and memory; the export→install bridge is journaled on both
+  sides.
+- **M6-6**: `demo/platform_demo.py` — packaging, serving, boundary denial,
+  isolation + bridge, all chains verified.
+- **Bug caught during the chain**: a reload race — `_applied_capabilities`
+  reloaded the shared system journal *outside the append lock* while worker
+  threads appended, truncating the shared records view and corrupting seq
+  numbering (M1 concurrency tests caught it). The reload now shares the
+  append lock.
+- **Acceptance:** 167 tests green; all seven demos PASS.
+
+# Milestone 0 record (original build journal)
 
 ## Milestone 5 close-out
 

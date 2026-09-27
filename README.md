@@ -208,6 +208,26 @@ The OS governs *two* pipes now: the write pipe (M0) and the believe pipe.
   attempt contained structurally: claim quarantined, injected command denied,
   unfaithful source rejected, human approval accountable.
 
+## Milestone 6 — the platform
+
+Everything before M6 made the OS *correct*; M6 makes it *usable* and
+*distributable* — convenience over the same kernel:
+
+- **Workflow manifests**: declarative plans (`name/version/steps/inputs/
+  capabilities_required/outputs`) validated by a dry-run coverage check that
+  routes every literal step through the real monitor.
+- **The workflow engine**: manifests execute as governed multi-run plans —
+  `wf-<step>.<n>` intent ids, output existence checks, escalation denied.
+- **Skill packages**: checksum-verified install, export/install round-trips,
+  upgrades append (immutability); `package.install` is capability-gated.
+- **Serving endpoints**: `POST /run` over localhost — every request becomes a
+  governed run; request bodies cannot elevate.
+- **The operator console**: `cli.py ps | logs | cat | projects`, and
+  `grant | revoke` — capability grants are journaled events.
+- **Projects**: namespaces over runs, registries, approvals, and memory;
+  crossing projects requires the journaled export→install bridge.
+- **Demo**: `.venv/bin/python demo/platform_demo.py`.
+
 ## Roadmap
 
 ![Roadmap](docs/roadmap.svg)

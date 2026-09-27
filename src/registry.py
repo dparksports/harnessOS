@@ -16,7 +16,8 @@ from protocol import REGISTRY_PUBLISHED, canonicalize
 
 ARTIFACT_KINDS = frozenset({
     "dataset", "arch_spec", "model", "adapter", "eval_suite", "eval_report",
-    "router", "checkpoint", "skill", "fact", "rejected-claim",
+    "router", "checkpoint", "skill", "fact", "rejected-claim", "workflow",
+    "skill_package",
 })
 
 
@@ -190,6 +191,44 @@ class Registry:
             if art["content"].get("claim_id") == claim_id:
                 return art
         return None
+
+    def install_package(self, package: dict, installer_run_id: str) -> dict:
+        """M6-2: checksum-verified skill package installation. A tampered
+        package fails loudly; upgrades append (immutability)."""
+        if not isinstance(package, dict):
+            raise ValueError("package must be an object")
+        skill_name = package.get("skill_name")
+        skill = package.get("skill")
+        checksum = package.get("checksum")
+        if not isinstance(skill_name, str) or not skill_name:
+            raise ValueError("package requires skill_name")
+        if not isinstance(skill, dict):
+            raise ValueError("package requires skill content")
+        if not isinstance(checksum, str) or not checksum:
+            raise ValueError("package requires a checksum")
+        actual = "sha256:" + hashlib.sha256(
+            canonicalize(skill)).hexdigest()
+        if actual != checksum:
+            raise ValueError(f"package checksum mismatch: declared "
+                             f"{checksum!r}, content hashes to {actual!r}")
+        result = self.register("skill", skill_name, skill,
+                               created_by=installer_run_id)
+        pkg = self.register(
+            "skill_package", f"{skill_name}-{package.get('version', '1.0')}",
+            package, created_by=installer_run_id,
+            parents=[result["artifact_id"]])
+        return {"skill_id": result["artifact_id"],
+                "deduped": result["deduped"],
+                "package_id": pkg["artifact_id"]}
+
+    def export_package(self, skill_name: str) -> dict:
+        art = self.by_name(skill_name)
+        if art is None or art["kind"] != "skill":
+            raise ValueError(f"unknown skill {skill_name!r}")
+        return {"skill_name": skill_name, "version": "1.0",
+                "checksum": "sha256:" + hashlib.sha256(
+                    canonicalize(art["content"])).hexdigest(),
+                "skill": art["content"]}
 
     def all(self, kind: str) -> list:
         """One entry per published NAME. Content addressing means identical

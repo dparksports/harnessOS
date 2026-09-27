@@ -123,7 +123,7 @@ class Agent:
                     "context": context_text, "usage": usage,
                 })
                 if response.get("kind") == "intent":
-                    intent_id = f"intent-{index + 1}"
+                    intent_id = response.get("_id") or f"intent-{index + 1}"
                     receipt = self._process_intent(response["intent"],
                                                    intent_id)
                     if receipt and receipt.get("__waiting__"):

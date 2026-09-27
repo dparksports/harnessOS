@@ -235,4 +235,9 @@ def _decide_raw(intent: dict, capabilities: dict) -> dict:
             return _deny("run.fork requires a non-negative integer from_seq")
         return _admit("fork", "fork granted")
 
+    if kind == "package.install":
+        if not caps.get("allow_install"):
+            return _deny("install not granted")
+        return _admit("install", "package install granted")
+
     return _deny("unknown intent kind")

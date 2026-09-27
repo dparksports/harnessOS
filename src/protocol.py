@@ -47,6 +47,10 @@ INTENT_ASKED = "intent.asked"
 RUN_WAITING = "run.waiting"
 DECISION_HUMAN = "decision.human"
 
+# Platform record types (M6)
+GRANT_GRANTED = "grant.granted"
+GRANT_REVOKED = "grant.revoked"
+
 RECORD_TYPES = frozenset({
     RUN_STARTED, RUN_RESUMED, RUN_SPAWNED, MODEL_TURN,
     INTENT_PROPOSED, INTENT_ADMITTED, INTENT_DENIED,
@@ -55,6 +59,7 @@ RECORD_TYPES = frozenset({
     REGISTRY_PUBLISHED, TRAIN_STARTED, TRAIN_EPOCH, TRAIN_CHECKPOINT,
     TRAIN_FINISHED, RUN_FORKED,
     CLAIM_OBSERVED, CLAIM_VERDICT, INTENT_ASKED, RUN_WAITING, DECISION_HUMAN,
+    GRANT_GRANTED, GRANT_REVOKED,
 })
 
 
@@ -70,6 +75,7 @@ INTENT_KINDS = frozenset({
     "write_file", "read_file", "list_dir", "run_command", "fetch_url",
     "spawn_run", "train.start", "train.finetune", "eval.run", "model.infer",
     "model.route", "memory.recall", "skill.run", "run.fork",
+    "package.install",
 })
 
 
@@ -136,6 +142,9 @@ def validate_intent(intent) -> None:
         if not isinstance(intent.get("from_seq"), int) or \
                 isinstance(intent.get("from_seq"), bool):
             raise ValueError("run.fork requires an integer from_seq")
+    if kind == "package.install" and not isinstance(intent.get("package"),
+                                                    dict):
+        raise ValueError("package.install requires a package object")
 
 
 ENVELOPE_FIELDS = frozenset({"v", "seq", "ts", "type", "payload", "prev", "hash"})
