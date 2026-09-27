@@ -17,13 +17,22 @@ CAPABILITY_KEYS = frozenset({
     "allow_train", "allow_eval", "allow_install", "allow_memory",
     "allow_fork", "allow_skills", "allow_routers", "max_train_params",
     "max_total_tokens", "trusted_sources", "model_policy", "cache_policy",
-    "ask_on", "max_turns",
+    "ask_on", "max_turns", "trust",
+})
+
+
+READONLY_INTENT_KINDS = frozenset({
+    "fetch_url", "read_file", "list_dir", "model.infer", "model.route",
+    "memory.recall",
 })
 
 
 def validate_manifest(m) -> None:
     if not isinstance(m, dict):
         raise ValueError("manifest must be an object")
+    readonly = m.get("readonly", False)
+    if not isinstance(readonly, bool):
+        raise ValueError("readonly must be a boolean")
     name = m.get("name")
     if not isinstance(name, str) or not name:
         raise ValueError("manifest requires a non-empty name")
@@ -46,6 +55,16 @@ def validate_manifest(m) -> None:
         kind = step.get("kind")
         if kind not in ("intents", "skill"):
             raise ValueError(f"unknown step kind: {kind!r}")
+        if readonly:
+            if kind == "skill":
+                raise ValueError("readonly manifest cannot include skill "
+                                 "steps (skills may mutate)")
+            for intent in step.get("intents", []):
+                if isinstance(intent, dict) and \
+                        intent.get("kind") not in READONLY_INTENT_KINDS:
+                    raise ValueError(
+                        f"readonly manifest has mutating intent: "
+                        f"{intent.get('kind')!r}")
         if kind == "intents":
             intents = step.get("intents")
             if not isinstance(intents, list) or not intents:

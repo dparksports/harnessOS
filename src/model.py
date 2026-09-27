@@ -49,14 +49,36 @@ def parse_model_response(content: str) -> dict:
 
 
 class CannedModel:
-    def __init__(self, steps):
+    model_name = "canned"
+
+    def __init__(self, steps, name=None):
         self.steps = steps
+        if name:
+            self.model_name = name
 
     def turn(self, index, context):
         """Return the step for turn `index`; context carries the working set."""
         if index >= len(self.steps):
             return {"kind": "final", "answer": "script exhausted"}
         return self.steps[index]
+
+
+class TieredCannedModel:
+    """big.LITTLE for canned runs (M7-2): exposes two tiers behind the same
+    turn() contract; the agent picks the tier per step via the policy."""
+
+    model_name = "tiered-canned"
+
+    def __init__(self, routine, complex_model):
+        self.routine = routine
+        self.complex = complex_model
+
+    def model_for(self, tier: str):
+        return self.complex if tier == "complex" else self.routine
+
+    def turn(self, index, context):
+        # direct use (no policy) falls through to the complex tier
+        return self.complex.turn(index, context)
 
 
 class OpenAICompatModel:

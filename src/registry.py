@@ -17,7 +17,7 @@ from protocol import REGISTRY_PUBLISHED, canonicalize
 ARTIFACT_KINDS = frozenset({
     "dataset", "arch_spec", "model", "adapter", "eval_suite", "eval_report",
     "router", "checkpoint", "skill", "fact", "rejected-claim", "workflow",
-    "skill_package",
+    "skill_package", "turn_cache", "model_policy", "workflow_cache",
 })
 
 

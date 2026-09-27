@@ -228,6 +228,30 @@ Everything before M6 made the OS *correct*; M6 makes it *usable* and
   crossing projects requires the journaled export→install bridge.
 - **Demo**: `.venv/bin/python demo/platform_demo.py`.
 
+## Milestone 7 — the fast path
+
+The efficiency plan's final stages land with numbers, not prose:
+
+- **Prefix discipline**: context assembly is deterministic; the profiler's
+  `prefix_share` metric shows how much of each turn a provider cache would
+  already hold (the demo run: 0.72 and rising with history).
+- **Turn memoization** (`src/turncache.py`): identical (model, context) →
+  identical response with zero usage — journaled as `cached: true`,
+  optionally persisted to the registry for cross-run reuse.
+- **Model tiering** (`src/tiering.py`): a `model_policy` artifact routes
+  routine steps to a small model and hard steps to the large one
+  (big.LITTLE for agents); classification is pure; budgets unchanged.
+- **Idempotent read-only workflows**: readonly manifests whose inputs are
+  provably unchanged (fact content hashes + re-observation) replay from
+  their prior run — `run.replayed`, zero new effects.
+- **Quotas**: per-project token quotas enforced at submission
+  (`quota.exceeded` journaled); FIFO fairness per project.
+- **Benchmark + regression gate** (`cli.py cost-curve`, `src/bench.py`):
+  standard tasks, naive vs optimized, a committed baseline, and a gate that
+  fails on >10% cost regression.
+- **Demo**: `.venv/bin/python demo/speed_demo.py` — naive 485 tokens →
+  memoized 0 tokens; tiered dispatch shown; quota enforced.
+
 ## Roadmap
 
 ![Roadmap](docs/roadmap.svg)

@@ -39,6 +39,8 @@ def cmd_profile(path, records):
     print("category totals: "
           + ", ".join(f"{m}={v}" for m, v in report["category_totals"].items()))
     print(f"top lever: {report['top_lever']}")
+    if report.get("prefix_share") is not None:
+        print(f"prefix share: {report['prefix_share']}")
 
 
 def summarize(rec):
@@ -216,9 +218,13 @@ def main():
                     p = rec["payload"]
                     if rec["type"] == "sched.completed":
                         runs[p["run_id"]] = p
+        total_in = total_out = 0
         for run_id, p in sorted(runs.items()):
             print(f"{run_id:<28} {p.get('outcome', '?'):<12} "
                   f"tokens={p.get('tokens_in', 0)}/{p.get('tokens_out', 0)}")
+            total_in += p.get("tokens_in", 0)
+            total_out += p.get("tokens_out", 0)
+        print(f"totals: {len(runs)} runs, tokens={total_in}/{total_out}")
         sys.exit(0)
     if args[0] == "logs":
         path = os.path.join(args[1], "journal.jsonl")

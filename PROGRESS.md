@@ -3,8 +3,8 @@
 Prompt chains: `prompts/` (M0: P0–P6), `prompts/v0.2/` (V0–V4),
 `prompts/m1/` (M1-0…M1-5), `prompts/m3/` (M3-0…M3-6), `prompts/m4/`
 (M4-0…M4-6), `prompts/m5/` (M5-0…M5-6), `prompts/m6/` (M6-0…M6-6),
-`prompts/m7/` (written, not yet executed). Executed in order; acceptance =
-commands exit 0.
+`prompts/m7/` (M7-0…M7-6), `prompts/m8/` (written, not yet executed).
+Executed in order; acceptance = commands exit 0.
 
 | Milestone | Status |
 |---|---|
@@ -14,8 +14,35 @@ commands exit 0.
 | M3 — the model subsystem | complete, pushed |
 | M4 — experience and learning | complete, pushed |
 | M5 — the believe pipe | complete, pushed |
-| M6 — the platform | complete |
-| M7 — the fast path | prompts written, not yet executed |
+| M6 — the platform | complete, pushed |
+| M7 — the fast path | complete |
+| M8 — resilience and operations | prompts written, not yet executed |
+
+## Milestone 7 close-out
+
+- **M7-0**: prefix discipline — `prefix_share(records)` measures how much of
+  each turn's context a provider cache would already hold (demo run: 0.72);
+  `context.assert_stable` guards deterministic assembly.
+- **M7-1**: turn memoization — `src/turncache.py`, content-addressed by
+  (model identity, exact context); identical runs served with zero usage;
+  optional registry persistence (`turn_cache` artifact); cache keys include
+  model identity so distinct scripts never collide.
+- **M7-2**: model tiering — `model_policy` artifacts + `TieredCannedModel`
+  (or two configured endpoints); per-turn `tier` fields; classification pure;
+  usage metered identically across tiers.
+- **M7-3**: idempotent read-only workflows — readonly manifests reject
+  mutating intents; replay keyed on manifest+params+fact content hashes with
+  freshness re-observation; `run.replayed` journaled, source workspace
+  copied.
+- **M7-4**: quotas — per-project token quotas enforced at submission
+  (`QuotaExceeded`, `quota.exceeded` journaled); FIFO fairness asserted.
+- **M7-5**: benchmark harness — naive vs optimized per task with
+  `cost_curve`; `cli.py cost-curve` output verified.
+- **M7-6**: `demo/speed_demo.py` — naive 485 tokens vs memoized 0; tiered
+  dispatch shown; quota rejection journaled; chains verified.
+- **Acceptance:** 192 tests green; all eight demos PASS.
+
+# Milestone 0 record (original build journal)
 
 ## Milestone 6 close-out
 

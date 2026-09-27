@@ -61,6 +61,14 @@ class Agent:
 
             # human decisions on quarantined claims land before anything else
             self._apply_human_claim_verdicts()
+            cache_policy = self.capabilities.get("cache_policy")
+            if cache_policy and not hasattr(self, "turn_cache"):
+                from turncache import TurnCache
+                self.turn_cache = TurnCache(
+                    os.path.dirname(os.path.dirname(self.journal.path)),
+                    self._model_name(),
+                    registry=self.run_manager.registry
+                    if self.run_manager else None)
 
             # Reprocess dangling work left by a crash (SPEC.md resume semantics)
             if state["pending_intent"] is not None:
@@ -107,6 +115,8 @@ class Agent:
                     return self.journal.append(RUN_FINISHED, {
                         "run_id": self.run_id,
                         "answer": "turn budget exhausted"})
+                cache_enabled = bool(cache_policy) and \
+                    hasattr(self, "turn_cache")
                 context_text = build_context(self.journal.records, self.goal,
                                              self.capabilities,
                                              memory_hits=memory_hits)
@@ -115,13 +125,43 @@ class Agent:
                         projected > self.max_total_tokens:
                     return self.journal.append(RUN_FINISHED, {
                         "run_id": self.run_id, "answer": "budget exhausted"})
-                response = self.model.turn(index, context_text)
+                # M7-2: model tiering — routine steps to the small tier
+                tier = None
+                model_obj = self.model
+                policy_name = self.capabilities.get("model_policy")
+                if policy_name and self.run_manager is not None and \
+                        hasattr(self.model, "model_for"):
+                    policy_art = self.run_manager.registry.by_name(policy_name)
+                    if policy_art and policy_art["kind"] == "model_policy":
+                        from tiering import classify
+                        tier = classify(estimate_tokens(context_text),
+                                        policy_art["content"].get("rule", {}))
+                        model_obj = self.model.model_for(tier)
+                response = None
+                cached = False
+                cache_key = None
+                if cache_enabled:
+                    cache_key = self.turn_cache.key(context_text)
+                    response = self.turn_cache.get(cache_key)
+                    cached = response is not None
+                if response is None:
+                    response = model_obj.turn(index, context_text)
+                    if cache_enabled:
+                        self.turn_cache.put(cache_key, response)
                 usage = self._usage_for(context_text, response)
+                if cached:
+                    usage = {"input_tokens": 0, "output_tokens": 0}
                 cumulative += usage["input_tokens"] + usage["output_tokens"]
-                self.journal.append(MODEL_TURN, {
-                    "run_id": self.run_id, "index": index, "response": response,
-                    "context": context_text, "usage": usage,
-                })
+                payload = {
+                    "run_id": self.run_id, "index": index,
+                    "response": response, "context": context_text,
+                    "usage": usage,
+                }
+                if cache_enabled:
+                    payload["cached"] = cached
+                if tier is not None:
+                    payload["tier"] = tier
+                self.journal.append(MODEL_TURN, payload)
                 if response.get("kind") == "intent":
                     intent_id = response.get("_id") or f"intent-{index + 1}"
                     receipt = self._process_intent(response["intent"],
@@ -138,6 +178,11 @@ class Agent:
                         f"model returned unknown response kind: {response!r}")
         finally:
             self.journal.close()
+
+    def _model_name(self) -> str:
+        """Identity used for turn-cache keys."""
+        return getattr(self.model, "model_name", None) or \
+            type(self.model).__name__
 
     def _process_intent(self, intent: dict, intent_id: str) -> dict:
         """Propose -> decide -> journal -> (execute -> journal). Returns the
@@ -317,10 +362,13 @@ class Agent:
             "run_id": self.run_id, "claim_id": cid, **verdict})
         if verdict["verdict"] == "verified" and self.run_manager is not None:
             # M5-5: publish the fact so other runs skip re-verification
+            content_sha = "sha256:" + hashlib.sha256(
+                content.encode("utf-8")).hexdigest()
             self.run_manager.registry.register(
                 "fact", f"fact:{cid}",
                 {"claim_id": cid, "source_kind": source_kind,
-                 "source_ref": source_ref, "method": verdict["method"]},
+                 "source_ref": source_ref, "method": verdict["method"],
+                 "content_sha256": content_sha},
                 created_by=self.run_id)
         if verdict["verdict"] == "rejected" and self.run_manager is not None:
             self.run_manager.registry.register(

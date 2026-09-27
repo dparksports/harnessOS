@@ -17,12 +17,16 @@ from agent import Agent
 from ledger import Ledger
 from model import CannedModel
 from protocol import (
-    RUN_FORKED, RUN_FINISHED, RUN_RESUMED, RUN_STARTED, SCHED_COMPLETED,
-    SCHED_DEQUEUED, SCHED_ENQUEUED, TRAIN_CHECKPOINT, TRAIN_EPOCH,
-    TRAIN_FINISHED, TRAIN_STARTED,
+    QUOTA_EXCEEDED, RUN_FORKED, RUN_FINISHED, RUN_REPLAYED, RUN_RESUMED,
+    RUN_STARTED, SCHED_COMPLETED, SCHED_DEQUEUED, SCHED_ENQUEUED,
+    TRAIN_CHECKPOINT, TRAIN_EPOCH, TRAIN_FINISHED, TRAIN_STARTED,
 )
 from registry import Registry
 from trainer import ToyTrainer
+
+
+class QuotaExceeded(Exception):
+    """M7-4: the project's token quota is exhausted; submission refused."""
 
 
 def _subst(value, params):
@@ -83,13 +87,15 @@ class RunManager:
     by the run_all() loop until the queue drains.
     """
 
-    def __init__(self, runs_dir, max_workers=1, project=None):
+    def __init__(self, runs_dir, max_workers=1, project=None,
+                 project_quota_tokens=None):
         if project:
             base = os.path.join(runs_dir, "projects", project)
         else:
             base = runs_dir
         self.runs_dir = os.path.abspath(base)
         self.project = project
+        self.project_quota_tokens = project_quota_tokens
         os.makedirs(self.runs_dir, exist_ok=True)
         self.sysj = Ledger(os.path.join(self.runs_dir, "system.journal.jsonl"))
         self.max_workers = max_workers
@@ -156,6 +162,21 @@ class RunManager:
         with self._lock:
             self._ensure_open()
             self.sysj.reload()  # seq/prev come from the file, not memory
+            if self.project_quota_tokens is not None:
+                used = sum(
+                    int(r["payload"].get("tokens_in", 0))
+                    + int(r["payload"].get("tokens_out", 0))
+                    for r in self.sysj.records
+                    if r["type"] == "sched.completed")
+                if used >= self.project_quota_tokens:
+                    self.sysj.append(QUOTA_EXCEEDED, {
+                        "project": self.project,
+                        "quota": {"max_tokens":
+                                  self.project_quota_tokens},
+                        "used": used})
+                    raise QuotaExceeded(
+                        f"project quota exhausted: {used} >= "
+                        f"{self.project_quota_tokens} tokens")
             if spec.run_id is None:
                 self._counter += 1
                 spec.run_id = f"run-{self._counter}"
@@ -320,21 +341,97 @@ class RunManager:
         params_hash = hashlib.sha256(
             canonicalize(params or {})).hexdigest()[:12]
         run_id = f"{parent_run_id}.wf-{manifest['name']}-{params_hash}"
+        readonly = manifest.get("readonly") is True
+        replay_source = None
+        if readonly:
+            replay_source = self._replayable_run(manifest, art, params)
         spec = RunSpec(goal=f"workflow {manifest['name']}",
                        capabilities=manifest.get("capabilities_required", {}),
-                       steps=_build_steps(manifest, params),
-                       run_id=run_id, job_kind="workflow")
+                       steps=[] if replay_source
+                       else _build_steps(manifest, params),
+                       run_id=run_id,
+                       job_kind="workflow_replay" if replay_source
+                       else "workflow")
         spec.outputs = [_subst(o, params) for o in manifest.get("outputs", [])]
         spec.params = params
+        spec.readonly = readonly
+        spec.replay_source = replay_source
+        spec.manifest = manifest
+        spec.manifest_id = art["artifact_id"]
         spec.parent_run_id = parent_run_id
         return self.submit(spec)
+
+    def _replayable_run(self, manifest, art, params):
+        """M7-3: a prior finished run of this readonly workflow whose inputs
+        are still fresh (every fetched source re-observes to the same hash
+        that was verified when it ran)."""
+        import hashlib as _hashlib
+        from effector import Effector
+        effector = Effector(self.runs_dir)
+        urls = [i["url"] for step in manifest.get("steps", [])
+                if step.get("kind") == "intents"
+                for i in step.get("intents", [])
+                if i.get("kind") == "fetch_url"]
+        if not urls:
+            urls = [None]  # no fetches: nothing to go stale
+        cache_entries = [a["content"] for a in
+                         self.registry.all("workflow_cache")
+                         if a["content"].get("manifest_id")
+                         == art["artifact_id"]]
+        for entry in cache_entries:
+            sources = entry.get("sources", {})
+            if set(sources) != set(u for u in urls if u):
+                continue
+            fresh = True
+            for url, content_hash in sources.items():
+                if url is None:
+                    continue
+                fresh_content = effector.reobserve("web", url)
+                actual = "sha256:" + _hashlib.sha256(
+                    (fresh_content or "").encode("utf-8")).hexdigest()
+                if fresh_content is None or actual != content_hash:
+                    fresh = False
+                    break
+            if fresh:
+                return entry["run_id"]
+        return None
+
+    def _workflow_key(self, manifest_id, params):
+        import hashlib
+        from protocol import canonicalize
+        return "sha256:" + hashlib.sha256(canonicalize(
+            {"manifest_id": manifest_id, "params": params})).hexdigest()
+
+    def _record_workflow_cache(self, spec: RunSpec, manifest: dict) -> None:
+        """After a readonly workflow finishes: journal the replay key with
+        the content hashes of the facts its fetches verified."""
+        import hashlib
+        from protocol import canonicalize
+        urls = [i.get("url") for step in manifest.get("steps", [])
+                if step.get("kind") == "intents"
+                for i in step.get("intents", [])
+                if i.get("kind") == "fetch_url"]
+        sources = {}
+        for url in urls:
+            for fact in self.registry.all("fact"):
+                if fact["content"].get("source_ref") == url:
+                    sources[url] = fact["content"].get("content_sha256")
+        key = self._workflow_key(spec.manifest_id, spec.params)
+        self.registry.register(
+            "workflow_cache", f"wf-cache:{key[:24]}",
+            {"key": key, "manifest_id": spec.manifest_id,
+             "run_id": spec.run_id, "sources": sources},
+            created_by=spec.run_id)
 
     def _execute(self, spec: RunSpec) -> str:
         with self._lock:
             self.sysj.append(SCHED_DEQUEUED, {
                 "run_id": spec.run_id,
                 "worker": threading.current_thread().name})
-        if spec.job_kind == "train":
+        if spec.job_kind == "workflow_replay":
+            outcome, answer = self._replay_workflow(spec)
+            tokens_in = tokens_out = 0
+        elif spec.job_kind == "train":
             outcome, answer = self._run_training(spec)
             tokens_in = tokens_out = 0
         else:
@@ -368,6 +465,12 @@ class RunManager:
                         if missing:
                             answer = f"missing outputs: {missing}"
                             outcome = "failed"
+                        elif spec.readonly:
+                            self._record_workflow_cache(spec, spec.manifest)
+                    if (spec.capabilities.get("cache_policy") or {}).get(
+                            "persist") and \
+                            getattr(agent, "turn_cache", None) is not None:
+                        agent.turn_cache.publish(spec.run_id)
             except Exception as e:  # noqa: BLE001 — isolation is the point
                 answer = f"{type(e).__name__}: {e}"
                 outcome = "failed"
@@ -383,6 +486,31 @@ class RunManager:
                 "answer": answer[:80],
                 "tokens_in": tokens_in, "tokens_out": tokens_out})
         return outcome
+
+    def _replay_workflow(self, spec: RunSpec):
+        """M7-3: a readonly workflow whose inputs are provably unchanged is
+        replayed from its prior run — journaled, not silently skipped."""
+        run_dir = os.path.join(self.runs_dir, spec.run_id)
+        journal = Ledger(os.path.join(run_dir, "journal.jsonl"),
+                         clock=spec.clock)
+        journal.open()
+        try:
+            journal.append(RUN_STARTED, {
+                "run_id": spec.run_id, "goal": spec.goal,
+                "capabilities": spec.capabilities})
+            journal.append(RUN_REPLAYED, {
+                "run_id": spec.run_id, "of_run_id": spec.replay_source})
+            src_ws = os.path.join(self.runs_dir, spec.replay_source,
+                                  "workspace")
+            dst_ws = os.path.join(run_dir, "workspace")
+            if os.path.isdir(src_ws):
+                shutil.copytree(src_ws, dst_ws, dirs_exist_ok=True)
+            answer = f"replayed from {spec.replay_source}"
+            journal.append(RUN_FINISHED, {"run_id": spec.run_id,
+                                          "answer": answer})
+            return "finished", answer
+        finally:
+            journal.close()
 
     def _run_training(self, spec: RunSpec):
         """A TrainJob: journaled, checkpointed, resumable (M3-2)."""

@@ -43,6 +43,13 @@ def _record_line(rec: dict):
     return None
 
 
+def assert_stable(context_a: str, context_b: str) -> None:
+    """M7-0 guard: identical journal state must assemble identical context
+    text — prefix stability is an ABI contract, nondeterminism breaks it."""
+    if context_a != context_b:
+        raise ValueError("context assembly is unstable for identical state")
+
+
 def build_context(records, goal: str, capabilities: dict,
                   budget: int = BUDGET_DEFAULT, memory_hits=None) -> str:
     """Sections carry [MARKERS] so the profiler can attribute input tokens.
