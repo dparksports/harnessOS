@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 320" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">
+  <rect width="900" height="320" fill="#ffffff"/>
+  <text x="450" y="30" text-anchor="middle" font-size="20" font-weight="700" fill="#0f172a">Roadmap — incremental versions, each a demoable vertical slice</text>
+
+  <!-- staircase: ascending left to right, bottoms aligned at y=292 -->
+  <!-- M0 done -->
+  <rect x="60" y="252" width="150" height="40" rx="8" fill="#dcfce7" stroke="#16a34a" stroke-width="2"/>
+  <text x="135" y="270" text-anchor="middle" font-size="13" font-weight="700" fill="#14532d">M0 · DONE</text>
+  <text x="135" y="286" text-anchor="middle" font-size="10" fill="#166534">kill -9 resume proven</text>
+
+  <!-- v0.2 next -->
+  <rect x="218" y="210" width="150" height="82" rx="8" fill="#eff6ff" stroke="#2563eb" stroke-width="2"/>
+  <text x="293" y="230" text-anchor="middle" font-size="13" font-weight="700" fill="#1e40af">v0.2</text>
+  <text x="293" y="248" text-anchor="middle" font-size="10" fill="#1e3a8a">real model seam + tools</text>
+  <text x="293" y="262" text-anchor="middle" font-size="10" fill="#1e3a8a">pass-by-reference context</text>
+  <rect x="318" y="194" width="42" height="15" rx="7" fill="#2563eb"/>
+  <text x="339" y="205" text-anchor="middle" font-size="9" font-weight="700" fill="#f8fafc">NEXT</text>
+
+  <!-- v0.3 -->
+  <rect x="376" y="168" width="150" height="124" rx="8" fill="#f8fafc" stroke="#94a3b8" stroke-width="2"/>
+  <text x="451" y="188" text-anchor="middle" font-size="13" font-weight="700" fill="#0f172a">v0.3</text>
+  <text x="451" y="206" text-anchor="middle" font-size="10" fill="#475569">DAG fan-out</text>
+  <text x="451" y="220" text-anchor="middle" font-size="10" fill="#475569">budgets (tokens / GPU-hrs)</text>
+  <text x="451" y="234" text-anchor="middle" font-size="10" fill="#475569">token profiler</text>
+
+  <!-- v0.4 -->
+  <rect x="534" y="126" width="150" height="166" rx="8" fill="#f8fafc" stroke="#94a3b8" stroke-width="2"/>
+  <text x="609" y="146" text-anchor="middle" font-size="13" font-weight="700" fill="#0f172a">v0.4</text>
+  <text x="609" y="164" text-anchor="middle" font-size="10" fill="#475569">the believe pipe</text>
+  <text x="609" y="178" text-anchor="middle" font-size="10" fill="#475569">claims → facts</text>
+  <text x="609" y="192" text-anchor="middle" font-size="10" fill="#475569">quarantine · approval queue</text>
+
+  <!-- v0.5 -->
+  <rect x="692" y="84" width="150" height="208" rx="8" fill="#f8fafc" stroke="#94a3b8" stroke-width="2"/>
+  <text x="767" y="104" text-anchor="middle" font-size="13" font-weight="700" fill="#0f172a">v0.5</text>
+  <text x="767" y="122" text-anchor="middle" font-size="10" fill="#475569">model subsystem</text>
+  <text x="767" y="136" text-anchor="middle" font-size="10" fill="#475569">registry · eval gates</text>
+  <text x="767" y="150" text-anchor="middle" font-size="10" fill="#475569">adapters (copy-on-write)</text>
+  <text x="767" y="164" text-anchor="middle" font-size="10" fill="#475569">multi-base composition</text>
+
+  <text x="450" y="312" text-anchor="middle" font-size="11" fill="#64748b">the prompt chain (prompts/P0–P6) is the generator: swap the component list, keep the template</text>
+</svg>

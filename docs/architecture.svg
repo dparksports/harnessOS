@@ -1,0 +1,71 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 660" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#334155"/>
+    </marker>
+    <marker id="arrG" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#16a34a"/>
+    </marker>
+    <marker id="arrR" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#dc2626"/>
+    </marker>
+    <marker id="arrP" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#7c3aed"/>
+    </marker>
+  </defs>
+
+  <rect width="900" height="660" fill="#ffffff"/>
+  <text x="450" y="36" text-anchor="middle" font-size="22" font-weight="700" fill="#0f172a">harnessOS · Milestone 0 architecture</text>
+  <text x="450" y="58" text-anchor="middle" font-size="13" fill="#64748b">the kernel is a protocol: a reference monitor plus an append-only ledger</text>
+
+  <!-- v0.4 believe-pipe placeholder -->
+  <rect x="60" y="90" width="170" height="110" rx="10" fill="none" stroke="#94a3b8" stroke-dasharray="6 4"/>
+  <text x="145" y="118" text-anchor="middle" font-size="11" font-weight="700" fill="#94a3b8">v0.4 (planned)</text>
+  <text x="145" y="140" text-anchor="middle" font-size="12" font-weight="700" fill="#94a3b8">BELIEVE PIPE</text>
+  <text x="145" y="160" text-anchor="middle" font-size="11" fill="#94a3b8">claims → facts</text>
+  <text x="145" y="178" text-anchor="middle" font-size="11" fill="#94a3b8">verification · quarantine</text>
+
+  <!-- agent loop -->
+  <rect x="280" y="90" width="340" height="110" rx="12" fill="#eff6ff" stroke="#2563eb" stroke-width="2"/>
+  <text x="450" y="125" text-anchor="middle" font-size="16" font-weight="700" fill="#1e40af">AGENT LOOP</text>
+  <text x="450" y="147" text-anchor="middle" font-size="11" fill="#3b82f6">userland · never executes anything itself</text>
+  <text x="450" y="172" text-anchor="middle" font-size="13" font-family="Menlo, monospace" fill="#1e3a8a">context → model → intent</text>
+
+  <!-- arrow loop -> monitor -->
+  <line x1="450" y1="200" x2="450" y2="244" stroke="#334155" stroke-width="2" marker-end="url(#arr)"/>
+  <text x="462" y="228" font-size="11" font-family="Menlo, monospace" fill="#64748b">intent.proposed</text>
+
+  <!-- capabilities -->
+  <rect x="60" y="250" width="170" height="90" rx="12" fill="#f0fdf4" stroke="#16a34a" stroke-width="2"/>
+  <text x="145" y="282" text-anchor="middle" font-size="13" font-weight="700" fill="#14532d">CAPABILITIES</text>
+  <text x="145" y="304" text-anchor="middle" font-size="11" font-family="Menlo, monospace" fill="#166534">allow_commands[]</text>
+  <text x="145" y="324" text-anchor="middle" font-size="11" fill="#166534">grants per run</text>
+  <line x1="230" y1="295" x2="272" y2="295" stroke="#16a34a" stroke-width="2" marker-end="url(#arrG)"/>
+
+  <!-- monitor -->
+  <rect x="280" y="250" width="340" height="90" rx="12" fill="#fefce8" stroke="#ca8a04" stroke-width="2"/>
+  <text x="450" y="282" text-anchor="middle" font-size="16" font-weight="700" fill="#854d0e">MONITOR</text>
+  <text x="450" y="304" text-anchor="middle" font-size="12" font-family="Menlo, monospace" fill="#a16207">decide(intent, capabilities) → admit | deny</text>
+  <text x="450" y="324" text-anchor="middle" font-size="11" fill="#a16207">pure function · the entire "kernel"</text>
+
+  <!-- admit arrow -->
+  <path d="M 600 340 C 640 370, 660 390, 672 414" fill="none" stroke="#16a34a" stroke-width="2" marker-end="url(#arrG)"/>
+  <text x="660" y="382" font-size="12" font-weight="700" fill="#16a34a">admit</text>
+
+  <!-- deny arrow -->
+  <path d="M 340 340 C 300 420, 300 500, 310 574" fill="none" stroke="#dc2626" stroke-width="2" marker-end="url(#arrR)"/>
+  <text x="180" y="470" font-size="12" font-weight="700" fill="#dc2626">deny → journaled</text>
+
+  <!-- effector -->
+  <rect x="560" y="420" width="240" height="90" rx="12" fill="#f5f3ff" stroke="#7c3aed" stroke-width="2"/>
+  <text x="680" y="452" text-anchor="middle" font-size="16" font-weight="700" fill="#4c1d95">EFFECTOR</text>
+  <text x="680" y="474" text-anchor="middle" font-size="11" fill="#6d28d9">sandboxed subprocess · allowlist</text>
+  <text x="680" y="494" text-anchor="middle" font-size="11" fill="#6d28d9">emits receipts</text>
+  <line x1="680" y1="510" x2="680" y2="574" stroke="#7c3aed" stroke-width="2" marker-end="url(#arrP)"/>
+  <text x="692" y="546" font-size="11" font-family="Menlo, monospace" fill="#64748b">effect.executed</text>
+
+  <!-- ledger -->
+  <rect x="60" y="580" width="780" height="56" rx="10" fill="#0f172a"/>
+  <text x="450" y="606" text-anchor="middle" font-size="15" font-weight="700" fill="#f8fafc">LEDGER — append-only, hash-chained journal</text>
+  <text x="450" y="626" text-anchor="middle" font-size="11" font-family="Menlo, monospace" fill="#94a3b8">journal.jsonl · seq 0..N · sha256 prev-hash chain · fsync durable · resume cursor</text>
+</svg>
