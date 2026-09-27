@@ -159,6 +159,30 @@ Agents can create, verify, and compose models as governed artifacts:
 - **Demo**: `.venv/bin/python demo/model_lifecycle.py` — design rejection,
   kill-resume training, verification, adapter extension, multi-base routing.
 
+## Milestone 4 — experience and learning
+
+Runs stop being isolated events — the OS accumulates experience:
+
+- **Memory index** (`src/memory.py`): semantic memory derived from journals —
+  derived state with a rebuild guarantee (delete it, it comes back
+  byte-identically). `src/cli.py search "<query>"` searches across runs.
+- **Recall as a syscall**: `memory.recall` (gated by `allow_memory`) surfaces
+  prior-run hits as a `[MEMORY]` context section; recall itself is proposed,
+  decided, and journaled like every effect.
+- **The distiller** (`src/distiller.py`): mines pairs of successful,
+  shape-identical runs into **skill** artifacts — differing literals become
+  deterministic `{{param}}` slots; failures never distill.
+- **Skills are macros through the monitor**: `skill.run` expands inline —
+  every inner step is a journaled intent admitted against capabilities, and a
+  skill's required capabilities must be a subset of the invoker's.
+- **Fork / time travel** (`run.fork`): derive a child run from a prefix of an
+  old one — copy-on-write journals (parent byte-identical), workspace
+  inherited at branch time, `run.forked` lineage record.
+- **The learning curve, measured**: `src/cli.py cost-curve <manual>
+  <skill>` — the demo shows `decay_ratio ≈ 0.38` for the distilled task
+  (fewer turns, no model calls in the inner steps).
+- **Demo**: `.venv/bin/python demo/experience_demo.py` — five beats end to end.
+
 ## Roadmap
 
 ![Roadmap](docs/roadmap.svg)

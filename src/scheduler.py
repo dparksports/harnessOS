@@ -8,6 +8,7 @@ inside RunManager.
 
 import json
 import os
+import shutil
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -16,9 +17,9 @@ from agent import Agent
 from ledger import Ledger
 from model import CannedModel
 from protocol import (
-    RUN_FINISHED, RUN_RESUMED, SCHED_COMPLETED, SCHED_DEQUEUED,
-    SCHED_ENQUEUED, TRAIN_CHECKPOINT, TRAIN_EPOCH, TRAIN_FINISHED,
-    TRAIN_STARTED,
+    RUN_FORKED, RUN_FINISHED, RUN_RESUMED, RUN_STARTED, SCHED_COMPLETED,
+    SCHED_DEQUEUED, SCHED_ENQUEUED, TRAIN_CHECKPOINT, TRAIN_EPOCH,
+    TRAIN_FINISHED, TRAIN_STARTED,
 )
 from registry import Registry
 from trainer import ToyTrainer
@@ -144,6 +145,12 @@ class RunManager:
         """Execute any queued work (including dynamic submissions) to completion."""
         return self.run_all()
 
+    def skill_requirements_for(self) -> dict:
+        """Registry-derived skill requirements injected into capabilities
+        (M4-3) so the monitor's subset check stays pure."""
+        return {art["name"]: art["content"].get("required_capabilities", {})
+                for art in self.registry.all("skill")}
+
     def model_access_for(self, run_id: str) -> dict:
         """Registry-derived access map injected into run capabilities (M3-3).
         The monitor stays pure — the scheduler boundary computes the view:
@@ -159,6 +166,82 @@ class RunManager:
                         created_by.startswith(run_id + "."):
                     access[art["name"]] = "creator"
         return access
+
+    def fork(self, source_run_id, from_seq, capabilities=None, goal=None,
+             max_total_tokens=None, steps=None) -> str:
+        """Time travel (M4-4): derive a child run from records 0..from_seq of
+        the source. The child journal is a new file — re-chained with
+        rewritten run ids and an explicit run.forked lineage record; the
+        parent is untouched. Continuation: the child keeps the source's
+        recorded responses for turns after the branch point; `steps` may
+        supply a fresh script when the source never produced them (e.g. a
+        budget cut)."""
+        source_path = os.path.join(self.runs_dir, source_run_id,
+                                   "journal.jsonl")
+        if not os.path.exists(source_path):
+            raise ValueError(f"unknown source run {source_run_id!r}")
+        with open(source_path) as f:
+            source = [json.loads(line) for line in f if line.strip()]
+        if not isinstance(from_seq, int) or from_seq < 0 \
+                or from_seq >= len(source):
+            raise ValueError(f"from_seq {from_seq!r} outside source journal "
+                             f"(0..{len(source) - 1})")
+        child = f"{source_run_id}.fork-{from_seq}"
+        n = 2
+        while os.path.exists(os.path.join(self.runs_dir, child)):
+            child = f"{source_run_id}.fork-{from_seq}-{n}"
+            n += 1
+        src_started = next(r for r in source if r["type"] == "run.started")
+        if capabilities is None:
+            capabilities = {
+                k: v for k, v in
+                src_started["payload"].get("capabilities", {}).items()
+                if k != "allow_spawn"}
+        child_goal = goal or src_started["payload"].get("goal", "")
+        prefix = source[:from_seq + 1]
+        prefix_turns = sum(1 for r in prefix if r["type"] == "model.turn")
+        remaining = [r["payload"]["response"] for r in source[from_seq + 1:]
+                     if r["type"] == "model.turn"]
+
+        os.makedirs(os.path.join(self.runs_dir, child), exist_ok=True)
+        child_journal = Ledger(
+            os.path.join(self.runs_dir, child, "journal.jsonl"))
+        child_journal.open()
+        try:
+            child_journal.append(RUN_STARTED, {
+                "run_id": child, "goal": child_goal,
+                "capabilities": capabilities,
+                "fork_of": {"source_run_id": source_run_id,
+                            "from_seq": from_seq}})
+            child_journal.append(RUN_FORKED, {
+                "run_id": child, "source_run_id": source_run_id,
+                "from_seq": from_seq})
+            for rec in prefix[1:]:  # skip the source's own run.started
+                payload = rec["payload"]
+                if isinstance(payload, dict) \
+                        and payload.get("run_id") == source_run_id:
+                    payload = dict(payload)
+                    payload["run_id"] = child
+                child_journal.append(rec["type"], payload)
+        finally:
+            child_journal.close()
+
+        # material state branches too: the child inherits the source's
+        # workspace as of the fork point (plain copy — POC COW)
+        source_ws = os.path.join(self.runs_dir, source_run_id, "workspace")
+        child_ws = os.path.join(self.runs_dir, child, "workspace")
+        if os.path.isdir(source_ws):
+            shutil.copytree(source_ws, child_ws, dirs_exist_ok=True)
+
+        spec = RunSpec(goal=child_goal, capabilities=capabilities,
+                       model=CannedModel(steps if steps is not None
+                                         else remaining),
+                       run_id=child, max_total_tokens=max_total_tokens)
+        spec.parent_run_id = source_run_id
+        self.submit(spec)
+        self._fork_prefix_turns = getattr(self, "_fork_prefix_turns", {})
+        self._fork_prefix_turns[child] = prefix_turns
+        return child
 
     def _execute(self, spec: RunSpec) -> str:
         with self._lock:

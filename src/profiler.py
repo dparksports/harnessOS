@@ -4,7 +4,7 @@ Measurement only — no optimization lives here. Input tokens are attributed to
 context sections via the [MARKERS] the context builder emits.
 """
 
-MARKERS = ["[GOAL]", "[CAPABILITIES]", "[RESULTS]", "[HISTORY]"]
+MARKERS = ["[GOAL]", "[CAPABILITIES]", "[MEMORY]", "[RESULTS]", "[HISTORY]"]
 
 
 def _section_lengths(context: str) -> dict:

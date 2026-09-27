@@ -37,19 +37,22 @@ TRAIN_EPOCH = "train.epoch"
 TRAIN_CHECKPOINT = "train.checkpoint"
 TRAIN_FINISHED = "train.finished"
 
+# Experience/learning record types (M4)
+RUN_FORKED = "run.forked"
+
 RECORD_TYPES = frozenset({
     RUN_STARTED, RUN_RESUMED, RUN_SPAWNED, MODEL_TURN,
     INTENT_PROPOSED, INTENT_ADMITTED, INTENT_DENIED,
     EFFECT_EXECUTED, RUN_FINISHED,
     SCHED_ENQUEUED, SCHED_DEQUEUED, SCHED_COMPLETED,
     REGISTRY_PUBLISHED, TRAIN_STARTED, TRAIN_EPOCH, TRAIN_CHECKPOINT,
-    TRAIN_FINISHED,
+    TRAIN_FINISHED, RUN_FORKED,
 })
 
 INTENT_KINDS = frozenset({
     "write_file", "read_file", "list_dir", "run_command", "fetch_url",
     "spawn_run", "train.start", "train.finetune", "eval.run", "model.infer",
-    "model.route",
+    "model.route", "memory.recall", "skill.run", "run.fork",
 })
 
 
@@ -100,6 +103,22 @@ def validate_intent(intent) -> None:
         if not isinstance(intent.get(name_field), str) or \
                 not intent.get(name_field):
             raise ValueError(f"{kind} requires {name_field}")
+    if kind == "memory.recall":
+        if not isinstance(intent.get("query"), str) or not intent.get("query"):
+            raise ValueError("memory.recall requires a query")
+    if kind == "skill.run":
+        if not isinstance(intent.get("skill_name"), str) or \
+                not intent.get("skill_name"):
+            raise ValueError("skill.run requires skill_name")
+        if not isinstance(intent.get("params"), dict):
+            raise ValueError("skill.run requires a params object")
+    if kind == "run.fork":
+        if not isinstance(intent.get("source_run_id"), str) or \
+                not intent.get("source_run_id"):
+            raise ValueError("run.fork requires source_run_id")
+        if not isinstance(intent.get("from_seq"), int) or \
+                isinstance(intent.get("from_seq"), bool):
+            raise ValueError("run.fork requires an integer from_seq")
 
 
 ENVELOPE_FIELDS = frozenset({"v", "seq", "ts", "type", "payload", "prev", "hash"})

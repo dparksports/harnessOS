@@ -195,4 +195,33 @@ def decide(intent: dict, capabilities: dict) -> dict:
         return _admit(f"router:{intent.get('router_name')}",
                       "router granted")
 
+    if kind == "memory.recall":
+        if not caps.get("allow_memory"):
+            return _deny("memory recall not granted")
+        return _admit("memory", "recall granted")
+
+    if kind == "skill.run":
+        skill_name = intent.get("skill_name")
+        if skill_name not in (caps.get("allow_skills") or []):
+            return _deny(f"skill {skill_name!r} not in allow_skills")
+        required = (caps.get("skill_required") or {}).get(skill_name)
+        if required is None:
+            return _deny("skill unknown")
+        for list_key in ("allow_commands", "allow_read_paths",
+                         "allow_domains"):
+            if not set(required.get(list_key) or []) <= \
+                    set(caps.get(list_key) or []):
+                return _deny("capability escalation denied")
+        return _admit(f"skill:{skill_name}",
+                      "skill granted; capabilities narrowed")
+
+    if kind == "run.fork":
+        if not caps.get("allow_fork"):
+            return _deny("fork not granted")
+        from_seq = intent.get("from_seq")
+        if not isinstance(from_seq, int) or isinstance(from_seq, bool) \
+                or from_seq < 0:
+            return _deny("run.fork requires a non-negative integer from_seq")
+        return _admit("fork", "fork granted")
+
     return _deny("unknown intent kind")

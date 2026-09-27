@@ -78,12 +78,24 @@ class Agent:
                     self.capabilities = dict(self.capabilities)
                     self.capabilities["model_access"] = \
                         self.run_manager.model_access_for(self.run_id)
+                    self.capabilities["skill_required"] = \
+                        self.run_manager.skill_requirements_for()
+                memory_hits = None
+                if self.capabilities.get("allow_memory") and \
+                        self.run_manager is not None:
+                    # Recall is a gated syscall: proposed, decided, journaled.
+                    receipt = self._process_intent(
+                        {"kind": "memory.recall", "query": self.goal},
+                        f"recall-{index}")
+                    if receipt:
+                        memory_hits = receipt.get("hits")
                 if index >= self.max_turns:
                     return self.journal.append(RUN_FINISHED, {
                         "run_id": self.run_id,
                         "answer": "turn budget exhausted"})
                 context_text = build_context(self.journal.records, self.goal,
-                                             self.capabilities)
+                                             self.capabilities,
+                                             memory_hits=memory_hits)
                 projected = cumulative + estimate_tokens(context_text)
                 if self.max_total_tokens is not None and \
                         projected > self.max_total_tokens:
@@ -98,10 +110,6 @@ class Agent:
                 })
                 if response.get("kind") == "intent":
                     intent_id = f"intent-{index + 1}"
-                    self.journal.append(INTENT_PROPOSED, {
-                        "run_id": self.run_id, "intent_id": intent_id,
-                        "intent": response["intent"],
-                    })
                     self._process_intent(response["intent"], intent_id)
                     index += 1
                 elif response.get("kind") == "final":
@@ -114,7 +122,13 @@ class Agent:
         finally:
             self.journal.close()
 
-    def _process_intent(self, intent: dict, intent_id: str) -> None:
+    def _process_intent(self, intent: dict, intent_id: str) -> dict:
+        """Propose -> decide -> journal -> (execute -> journal). Returns the
+        receipt when admitted, None when denied. Every intent — outer or
+        skill-inner — is journaled through here."""
+        self.journal.append(INTENT_PROPOSED, {
+            "run_id": self.run_id, "intent_id": intent_id, "intent": intent,
+        })
         decision = decide(intent, self.capabilities)
         if decision["decision"] == "admit":
             self.journal.append(INTENT_ADMITTED, {
@@ -122,8 +136,12 @@ class Agent:
                 "capability": decision["capability"],
                 "reason": decision["reason"],
             })
-            receipt = self.effector.execute(intent, intent_id,
-                                            run_id=self.run_id)
+            if intent.get("kind") == "skill.run":
+                # Skills expand inline: inner steps are journaled intents.
+                receipt = self._execute_skill(intent, intent_id)
+            else:
+                receipt = self.effector.execute(intent, intent_id,
+                                                run_id=self.run_id)
             self.journal.append(EFFECT_EXECUTED, {
                 "run_id": self.run_id, "intent_id": intent_id,
                 "receipt": receipt,
@@ -133,11 +151,50 @@ class Agent:
                     "run_id": self.run_id,
                     "child_run_id": receipt["child_run_id"],
                     "child_goal": intent["child_goal"]})
-        else:
-            self.journal.append(INTENT_DENIED, {
-                "run_id": self.run_id, "intent_id": intent_id,
-                "reason": decision["reason"],
-            })
+            return receipt
+        self.journal.append(INTENT_DENIED, {
+            "run_id": self.run_id, "intent_id": intent_id,
+            "reason": decision["reason"],
+        })
+        return None
+
+    def _execute_skill(self, intent: dict, intent_id: str) -> dict:
+        """Skills are macros: every inner step goes through the same
+        propose -> decide -> execute pipeline, never around it (M4-3)."""
+        if self.run_manager is None:
+            return {"kind": "skill_run", "error": "no run manager attached"}
+        skill = self.run_manager.registry.by_name(intent["skill_name"])
+        if skill is None or skill["kind"] != "skill":
+            return {"kind": "skill_run",
+                    "error": f"unknown skill {intent['skill_name']!r}"}
+        params = intent.get("params") or {}
+        missing = [p for p in skill["content"].get("params", [])
+                   if p not in params]
+        if missing:
+            return {"kind": "skill_run",
+                    "error": f"missing params: {missing}"}
+        executed = 0
+        for i, step in enumerate(skill["content"]["steps"]):
+            text = json.dumps(step)
+            for name, value in params.items():
+                text = text.replace("{{%s}}" % name, str(value))
+            inner = json.loads(text)
+            inner_id = f"skill-{intent['skill_name']}.{i + 1}"
+            if inner.get("kind") == "final":
+                return {"kind": "skill_run", "steps_executed": executed,
+                        "answer": inner.get("answer")}
+            receipt = self._process_intent(inner["intent"], inner_id)
+            if receipt is None:
+                return {"kind": "skill_run",
+                        "error": f"inner step {i + 1} denied",
+                        "steps_executed": executed}
+            executed += 1
+        return {"kind": "skill_run", "steps_executed": executed}
+        self.journal.append(INTENT_DENIED, {
+            "run_id": self.run_id, "intent_id": intent_id,
+            "reason": decision["reason"],
+        })
+        return None
 
     def _usage_for(self, context_text, response) -> dict:
         """Provider-reported usage when available, else the deterministic

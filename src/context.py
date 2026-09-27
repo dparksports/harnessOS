@@ -44,9 +44,10 @@ def _record_line(rec: dict):
 
 
 def build_context(records, goal: str, capabilities: dict,
-                  budget: int = BUDGET_DEFAULT) -> str:
+                  budget: int = BUDGET_DEFAULT, memory_hits=None) -> str:
     """Sections carry [MARKERS] so the profiler can attribute input tokens.
-    Pinned goal + capabilities first, then newest-first journal lines."""
+    Pinned goal + capabilities first, then newest-first journal lines, plus
+    recalled memory hits when the run holds the allow_memory grant."""
     header = (f"[GOAL]\ngoal: {goal}\n"
               f"[CAPABILITIES]\ncapabilities: "
               f"{json.dumps(capabilities, sort_keys=True)}\n")
@@ -58,13 +59,22 @@ def build_context(records, goal: str, capabilities: dict,
         (results if rec["type"] == "effect.executed" else history).append(line)
     lines = results[::-1] + history[::-1]  # newest first, results before history
 
+    memory_lines = [f"run={hit['run_id']} seq={hit['seq']}: {hit['snippet']}"
+                    for hit in (memory_hits or [])]
+
     size = len(header) + len("[RESULTS]\n") + len("[HISTORY]\n")
-    kept_results, kept_history = [], []
-    for line in lines:
-        if size + len(line) + 1 > budget - 1:
-            continue
-        size += len(line) + 1
-        (kept_results if line in results else kept_history).append(line)
-    text = (header + "[RESULTS]\n" + "\n".join(kept_results)
-            + "\n[HISTORY]\n" + "\n".join(kept_history))
+    kept_memory, kept_results, kept_history = [], [], []
+    for bucket, pool in ((kept_memory, memory_lines),
+                         (kept_results, results[::-1]),
+                         (kept_history, history[::-1])):
+        for line in pool:
+            if size + len(line) + 1 > budget - 1:
+                continue
+            size += len(line) + 1
+            bucket.append(line)
+    text = header
+    if kept_memory:
+        text += "[MEMORY]\n" + "\n".join(kept_memory) + "\n"
+    text += "[RESULTS]\n" + "\n".join(kept_results)
+    text += "\n[HISTORY]\n" + "\n".join(kept_history)
     return text[:budget]

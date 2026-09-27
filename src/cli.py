@@ -127,9 +127,43 @@ def audit_trail(records):
 
 
 def main():
-    if len(sys.argv) != 3 or sys.argv[1] not in ("replay", "profile"):
+    args = sys.argv[1:]
+    if not args or args[0] not in ("replay", "profile", "search",
+                                   "cost-curve"):
+        sys.exit("usage: python3 src/cli.py replay|profile <journal.jsonl> | "
+                 "search <query> [runs_dir] | "
+                 "cost-curve <manual_journal> <skill_journal>")
+    if args[0] == "search":
+        from memory import MemoryIndex
+        query = args[1]
+        runs_dir = args[2] if len(args) > 2 else "runs"
+        index = MemoryIndex(runs_dir).rebuild()
+        hits = index.search(query)
+        print(f"search: {query!r} — {len(hits)} hits (index rebuilt "
+              f"from {runs_dir})")
+        for hit in hits:
+            print(f"  run={hit['run_id']} seq={hit['seq']} "
+                  f"score={hit['score']}: {hit['snippet']}")
+        sys.exit(0)
+    if args[0] == "cost-curve":
+        from learning import cost_curve
+        from profiler import profile_journal as pj
+
+        def load(path):
+            with open(path) as f:
+                return [json.loads(line) for line in f if line.strip()]
+
+        manual = pj(load(args[1]))
+        skill = pj(load(args[2]))
+        curve = cost_curve(manual, skill)
+        print(f"cost curve: manual {curve['manual_turns']} turns / "
+              f"{curve['manual_tokens']} tokens; skill "
+              f"{curve['skill_turns']} turns / {curve['skill_tokens']} "
+              f"tokens; decay_ratio={curve['decay_ratio']}")
+        sys.exit(0)
+    if len(args) != 2:
         sys.exit("usage: python3 src/cli.py replay|profile <journal.jsonl>")
-    command, path = sys.argv[1], sys.argv[2]
+    command, path = args[0], args[1]
     if not os.path.exists(path):
         sys.exit(f"no such journal: {path}")
 

@@ -1,17 +1,53 @@
 # harnessOS — Build Journal
 
 Prompt chains: `prompts/` (M0: P0–P6), `prompts/v0.2/` (V0–V4),
-`prompts/m1/` (M1-0…M1-5), `prompts/m3/` (M3-0…M3-6), `prompts/m4/` (written,
-not yet executed). Executed in order; acceptance = commands exit 0.
+`prompts/m1/` (M1-0…M1-5), `prompts/m3/` (M3-0…M3-6), `prompts/m4/`
+(M4-0…M4-6), `prompts/m5/` (written, not yet executed). Executed in order;
+acceptance = commands exit 0.
 
 | Milestone | Status |
 |---|---|
 | M0 — ledger protocol POC | complete, pushed |
 | v0.2 — real model, syscalls, pass-by-reference | complete, pushed |
 | M1 — many runs, bounded | complete, pushed |
-| M3 — the model subsystem | complete |
-| M4 — experience and learning | prompts written, not yet executed |
-| M2 — the believe pipe | defined, prompts pending |
+| M3 — the model subsystem | complete, pushed |
+| M4 — experience and learning | complete |
+| M5 — the believe pipe (formerly sketched as M2) | prompts written, not yet executed |
+| M2 — believe pipe concept | folded into M5's numbering |
+
+## Milestone 4 close-out
+
+- **M4-0**: `src/memory.py` — the memory index as derived state: journals are
+  the memory, the index is a cache with a byte-identical rebuild guarantee;
+  `cli.py search` over all runs.
+- **M4-1**: `memory.recall` syscall (gated by `allow_memory`, journaled like
+  any effect) + the `[MEMORY]` context section; profiler attributes it.
+- **M4-2**: `src/distiller.py` — mines pairs of successful, shape-identical
+  runs into skill artifacts; deterministic `{{param}}` templating; failures
+  never distill; required capabilities are the safe intersection filtered to
+  what the steps exercise.
+- **M4-3**: `skill.run` — skills are macros THROUGH the monitor: inner steps
+  are journaled intents (`skill-<name>.<n>`), required-capabilities subset
+  check reuses the spawn narrowing rule, inner denials abort the skill, zero
+  model calls inside.
+- **M4-4**: `run.fork` — copy-on-write time travel: child journal re-chained
+  from a prefix (rewritten ids + `run.forked` lineage record), workspace
+  inherited at branch time, parent byte-identical, continuation script
+  parameterizable; forked usage inherits the prefix (no double-charging).
+- **M4-5**: `src/learning.py` + `cli.py cost-curve` — the efficiency Stage 5
+  exit criterion, measured: decay_ratio ≈ 0.38 after distillation, with the
+  tests enforcing that the skill run performed the same effects.
+- **M4-6**: `demo/experience_demo.py` — five beats all passing; all prior
+  demos still green.
+- **Regression caught and fixed during M4-3**: the skill-run intercept edit
+  accidentally deleted `_process_intent`'s deny branch — denials went
+  unjournaled until the M0 suite caught it. Also fixed: inner skill steps now
+  get `intent.proposed` records via unified journaling in `_process_intent`.
+- **Acceptance:** 114 tests green; all five demos PASS (three-beats,
+  research-lite, team-demo, model-lifecycle, experience-demo); registry and
+  system chains verify.
+
+# Milestone 0 record (original build journal)
 
 ## Milestone 3 close-out
 

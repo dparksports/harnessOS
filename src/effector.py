@@ -47,7 +47,33 @@ class Effector:
             return self._model_infer(intent)
         if kind == "model.route":
             return self._model_route(intent)
+        if kind == "memory.recall":
+            return self._memory_recall(intent)
+        if kind == "run.fork":
+            return self._fork(intent)
         raise ValueError(f"effector cannot execute intent kind: {kind!r}")
+
+    def _fork(self, intent: dict) -> dict:
+        """Time travel: derive a new run from a prefix of an old one. The
+        parent journal is never touched."""
+        if self.run_manager is None:
+            return {"kind": "fork", "error": "no run manager attached"}
+        try:
+            child_run_id = self.run_manager.fork(
+                intent["source_run_id"], intent["from_seq"])
+        except ValueError as e:
+            return {"kind": "fork", "error": str(e)}
+        return {"kind": "fork", "child_run_id": child_run_id}
+
+    def _memory_recall(self, intent: dict) -> dict:
+        """Gated recall over the derived memory index (M4-1)."""
+        if self.run_manager is None:
+            return {"kind": "memory_recall", "error": "no run manager attached"}
+        from memory import MemoryIndex
+        index = MemoryIndex(self.run_manager.runs_dir).rebuild()
+        hits = index.search(intent["query"], int(intent.get("k", 3)))
+        return {"kind": "memory_recall", "query": intent["query"],
+                "hits": hits}
 
     def _model_route(self, intent: dict) -> dict:
         """Composition by routing: first matching rule wins, default falls
