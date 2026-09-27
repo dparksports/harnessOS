@@ -130,6 +130,35 @@ docs/              infographics (SVG)
   descheduled mid-fan-out; every child's capabilities are verified to be a
   subset of the parent's.
 
+## Milestone 3 — the model subsystem
+
+Agents can create, verify, and compose models as governed artifacts:
+
+- **Registry as a ledger** (`runs/registry.journal.jsonl`): artifacts are
+  immutable, content-addressed (`sha256:` of canonical content), lineage-linked
+  (`parents`, `created_by`); publishing is journaled and deduplicated.
+- **The dry-run compiler**: `ArchitectureSpec` + `check_budget` — training is
+  never admitted for a design static analysis can reject.
+- **TrainJob as a process**: training runs are journaled
+  (`train.started/epoch/checkpoint/finished`), checkpointed to artifacts, and
+  **kill -9 resumable** — a resumed run's model is byte-identical to an
+  uninterrupted one. `demo/train_worker.py` is the resumable supervisor.
+- **The gate and quarantine**: eval suites are versioned artifacts; an
+  `eval_report` that passes the declared gate flips a model to `verified`.
+  Unverified models are quarantined — usable only by their creator, enforced
+  by the monitor via registry-derived `model_access` capabilities.
+- **Adapters (copy-on-write)**: `train.finetune` starts from the parent's
+  weights and publishes a lineage-linked adapter; the gate suite must include
+  a regression check on the parent's training dataset (catastrophic-forgetting
+  gate); the parent is immutable by construction.
+- **Routing (multi-base)**: a `router` artifact dispatches inputs across
+  verified bases (publish-time and runtime fail-closed checks).
+- **Trainer seam**: `ToyTrainer` (pure-Python, seeded, internally
+  centered/scaled) proves the protocol; real backends slot behind the same
+  `train()` contract.
+- **Demo**: `.venv/bin/python demo/model_lifecycle.py` — design rejection,
+  kill-resume training, verification, adapter extension, multi-base routing.
+
 ## Roadmap
 
 ![Roadmap](docs/roadmap.svg)

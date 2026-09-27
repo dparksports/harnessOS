@@ -28,6 +28,7 @@ class Agent:
         self.model = model
         self.max_turns = max_turns
         self.max_total_tokens = max_total_tokens
+        self.run_manager = run_manager
         self.journal = Ledger(journal_path, clock=clock)
         self.effector = Effector(workspace, read_roots=read_roots,
                                  run_manager=run_manager)
@@ -71,6 +72,12 @@ class Agent:
             index = state["model_turns"]
             cumulative = state["cumulative_tokens"]
             while True:
+                if self.run_manager is not None:
+                    # Refresh the registry-derived capability view each turn
+                    # (models created by this run become usable — M3-3).
+                    self.capabilities = dict(self.capabilities)
+                    self.capabilities["model_access"] = \
+                        self.run_manager.model_access_for(self.run_id)
                 if index >= self.max_turns:
                     return self.journal.append(RUN_FINISHED, {
                         "run_id": self.run_id,

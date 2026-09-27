@@ -56,7 +56,19 @@ class Ledger:
     def open(self) -> "Ledger":
         parent = os.path.dirname(os.path.abspath(self.path))
         os.makedirs(parent, exist_ok=True)
-        self.fd = os.open(self.path, os.O_RDWR | os.O_CREAT, 0o644)
+        # O_APPEND is load-bearing: multiple Ledger instances (and processes)
+        # share one journal file — every write must atomically land at EOF,
+        # never at a stale fd offset (which would overwrite sibling records).
+        self.fd = os.open(self.path,
+                          os.O_RDWR | os.O_CREAT | os.O_APPEND, 0o644)
+        self._load()
+        return self
+
+    def reload(self) -> "Ledger":
+        """Re-read records from disk. Required before appending when other
+        Ledger instances (or processes) may have appended — seq/prev must be
+        derived from the file, never from a stale in-memory view."""
+        self.records = []
         self._load()
         return self
 
@@ -91,6 +103,7 @@ class Ledger:
         size = os.fstat(self.fd).st_size
         if size == 0:
             return
+        os.lseek(self.fd, 0, os.SEEK_SET)  # reads always start at byte 0
         data = os.read(self.fd, size)
         text = data.decode("utf-8")
         offset = 0

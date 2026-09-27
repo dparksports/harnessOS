@@ -1,13 +1,56 @@
 # harnessOS — Build Journal
 
 Prompt chains: `prompts/` (M0: P0–P6), `prompts/v0.2/` (V0–V4),
-`prompts/m1/` (M1-0…M1-5). Executed in order; acceptance = commands exit 0.
+`prompts/m1/` (M1-0…M1-5), `prompts/m3/` (M3-0…M3-6), `prompts/m4/` (written,
+not yet executed). Executed in order; acceptance = commands exit 0.
 
 | Milestone | Status |
 |---|---|
 | M0 — ledger protocol POC | complete, pushed |
 | v0.2 — real model, syscalls, pass-by-reference | complete, pushed |
-| M1 — many runs, bounded | complete |
+| M1 — many runs, bounded | complete, pushed |
+| M3 — the model subsystem | complete |
+| M4 — experience and learning | prompts written, not yet executed |
+| M2 — the believe pipe | defined, prompts pending |
+
+## Milestone 3 close-out
+
+- **M3-0**: registry-as-ledger — content-addressed artifacts
+  (`sha256:` of canonical `{kind, content}`), lineage, publish dedup,
+  artifact store; registry reads re-read from disk (multiple instances share
+  one journal file — the file is the truth).
+- **M3-1**: `archspec.py` — spec/dataset validation, param/FLOPs/memory
+  estimation, `check_budget` (the dry-run compiler).
+- **M3-2**: TrainJob process class — `train.*` records, artifact checkpoints,
+  **SIGKILL mid-training → resume → model byte-identical to uninterrupted**
+  (seeded trainer + checkpoint state); monitor admits training only with
+  `allow_train` + dataset grant + budget pass.
+- **M3-3**: eval suites + gate + quarantine — `eval_report` artifacts,
+  `Registry.gate_status`, registry-derived `model_access` injected per turn
+  (monitor stays pure); creator can use their own unverified model; others
+  denied until the gate passes.
+- **M3-4**: adapters — `train.finetune` starts from parent weights, publishes
+  lineage-linked adapters; publish-time validation requires the gate suite to
+  include a **regression check on the parent's training dataset**; parent
+  immutability asserted byte-for-byte.
+- **M3-5**: router — multi-base composition; publish-time and runtime
+  fail-closed checks against verified models.
+- **M3-6**: `demo/model_lifecycle.py` — four beats all passing; all prior
+  demos still green.
+- **Real bugs the chain caught** (both fixed at the TCB level):
+  1. `Ledger.open` lacked `O_APPEND` — two Ledger instances writing one
+     journal file overwrote each other's bytes mid-record. Now every write
+     atomically lands at EOF; `Ledger.reload()` makes appends derive
+     seq/prev from the file, never a stale in-memory view.
+  2. `Registry.all()` collapsed same-content artifacts published under
+     different names into one entry — content addressing aliases names to
+     one id, but names are the access identity; `all()` now returns one
+     entry per published name.
+  Also: the trainer internally centers/scales features (raw x∈[10,11] made
+  plain GD ill-conditioned/overflowing); published weights convert back to
+  the original scale.
+- **Acceptance:** 88 tests green; three-beats + research-lite + team-demo +
+  model-lifecycle all PASS; registry and system chains verify.
 
 ## Milestone 1 close-out
 

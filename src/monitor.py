@@ -8,6 +8,8 @@ computation, not I/O.
 import ipaddress
 from urllib.parse import urlparse
 
+from archspec import SpecOverBudget, check_budget, validate_spec
+
 WORKSPACE_ROOT_GRANT = "workspace-root"
 READ_PATH_GRANT = "read-path"
 
@@ -140,5 +142,57 @@ def decide(intent: dict, capabilities: dict) -> dict:
 
     if kind == "spawn_run":
         return _spawn_decision(intent, caps)
+
+    if kind == "train.start":
+        if not caps.get("allow_train"):
+            return _deny("training not granted")
+        if intent.get("dataset_name") not in (caps.get("allow_datasets") or []):
+            return _deny(f"dataset {intent.get('dataset_name')!r} "
+                         f"not in allow_datasets")
+        spec = intent.get("spec")
+        try:
+            validate_spec(spec)
+        except ValueError as e:
+            return _deny(f"invalid spec: {e}")
+        try:
+            check_budget(spec, caps.get("max_train_params", 10 ** 9))
+        except SpecOverBudget as e:
+            return _deny(f"spec over budget: {e}")
+        return _admit("train", "training granted; spec within budget")
+
+    if kind == "train.finetune":
+        if not caps.get("allow_train"):
+            return _deny("training not granted")
+        if intent.get("dataset_name") not in (caps.get("allow_datasets") or []):
+            return _deny(f"dataset {intent.get('dataset_name')!r} "
+                         f"not in allow_datasets")
+        access = (caps.get("model_access") or {}) \
+            .get(intent.get("parent_name"))
+        if access not in ("verified", "creator"):
+            return _deny("parent model quarantined")
+        if not isinstance(intent.get("suite_name"), str) or \
+                not intent.get("suite_name"):
+            return _deny("train.finetune requires suite_name")
+        return _admit("train", "fine-tune granted; parent accessible")
+
+    if kind == "eval.run":
+        if not caps.get("allow_eval"):
+            return _deny("eval not granted")
+        return _admit("eval", "evaluation granted")
+
+    if kind == "model.infer":
+        access = (caps.get("model_access") or {}) \
+            .get(intent.get("model_name"))
+        if access in ("verified", "creator"):
+            return _admit(f"model:{intent.get('model_name')}",
+                          f"model access {access}")
+        return _deny("model quarantined")
+
+    if kind == "model.route":
+        if intent.get("router_name") not in (caps.get("allow_routers") or []):
+            return _deny(f"router {intent.get('router_name')!r} "
+                         f"not in allow_routers")
+        return _admit(f"router:{intent.get('router_name')}",
+                      "router granted")
 
     return _deny("unknown intent kind")

@@ -37,7 +37,159 @@ class Effector:
             return self._fetch_url(intent, intent_id)
         if kind == "spawn_run":
             return self._spawn_run(intent, intent_id, run_id)
+        if kind == "train.start":
+            return self._train_start(intent, intent_id, run_id)
+        if kind == "train.finetune":
+            return self._train_finetune(intent, intent_id, run_id)
+        if kind == "eval.run":
+            return self._eval_run(intent, run_id)
+        if kind == "model.infer":
+            return self._model_infer(intent)
+        if kind == "model.route":
+            return self._model_route(intent)
         raise ValueError(f"effector cannot execute intent kind: {kind!r}")
+
+    def _model_route(self, intent: dict) -> dict:
+        """Composition by routing: first matching rule wins, default falls
+        through. Fail-closed: a model that lost verification mid-flight is
+        refused at runtime, not just at publish time."""
+        registry = self.run_manager.registry
+        router = registry.by_name(intent["router_name"])
+        if router is None or router["kind"] != "router":
+            return {"kind": "model_route",
+                    "error": f"unknown router {intent['router_name']!r}"}
+        x = float(intent["x"][0] if isinstance(intent["x"], list)
+                  else intent["x"])
+        target = None
+        for rule in router["content"].get("rules", []):
+            if x <= float(rule["if_x_max"]):
+                target = rule["model_name"]
+                break
+        if target is None:
+            target = router["content"].get("default")
+        if target is None:
+            return {"kind": "model_route",
+                    "error": f"no rule matched x={x} and no default"}
+        if registry.gate_status(target) != "verified":
+            return {"kind": "model_route",
+                    "error": f"model {target!r} quarantined"}
+        resolved = self._resolve_weights(target)
+        if resolved is None:
+            return {"kind": "model_route",
+                    "error": f"unknown model {target!r}"}
+        weights, art = resolved
+        y = weights["w"] * x + weights["b"]
+        return {"kind": "model_route", "router_name": intent["router_name"],
+                "routed_to": target, "x": x, "y": y,
+                "artifact_id": art["artifact_id"]}
+
+    def _train_finetune(self, intent: dict, intent_id: str, run_id) -> dict:
+        """Incremental training: start from the parent's weights, publish an
+        adapter lineage-linked to it. The parent is never mutated."""
+        if self.run_manager is None:
+            return {"kind": "train_finetune",
+                    "error": "no run manager attached"}
+        parent = self.run_manager.registry.by_name(intent["parent_name"])
+        if parent is None or parent["kind"] not in ("model", "adapter"):
+            return {"kind": "train_finetune",
+                    "error": f"unknown parent {intent['parent_name']!r}"}
+        dataset = self.run_manager.registry.by_name(intent["dataset_name"])
+        if dataset is None:
+            return {"kind": "train_finetune",
+                    "error": f"unknown dataset {intent['dataset_name']!r}"}
+        train_run_id = self.run_manager.submit_train(
+            parent_run_id=run_id or "unknown",
+            intent_id=intent_id,
+            train_spec={"input_dim": 1, "layers": [{"kind": "linear",
+                                                    "units": 1}], "seed": 7},
+            model_name=intent["adapter_name"],
+            dataset_name=intent["dataset_name"],
+            dataset_rows=dataset["content"]["rows"],
+            epochs=int(intent.get("epochs", 50)),
+            lr=float(intent.get("lr", 0.05)),
+            checkpoint_every=int(intent.get("checkpoint_every", 10)),
+            suite_name=intent.get("suite_name"),
+            adapter_name=intent["adapter_name"],
+            parent_id=parent["artifact_id"],
+            init_weights=dict(parent["content"]["weights"]))
+        return {"kind": "train_finetune", "train_run_id": train_run_id}
+
+    def _resolve_weights(self, name: str):
+        """Model or adapter -> effective weights (adapters carry their own)."""
+        art = self.run_manager.registry.by_name(name)
+        if art is None or art["kind"] not in ("model", "adapter"):
+            return None
+        return art["content"]["weights"], art
+
+    def _eval_run(self, intent: dict, run_id) -> dict:
+        registry = self.run_manager.registry
+        model = registry.by_name(intent["model_name"])
+        suite = registry.by_name(intent["suite_name"])
+        if model is None or model["kind"] not in ("model", "adapter"):
+            return {"kind": "eval_run",
+                    "error": f"unknown model {intent['model_name']!r}"}
+        if suite is None or suite["kind"] != "eval_suite":
+            return {"kind": "eval_run",
+                    "error": f"unknown suite {intent['suite_name']!r}"}
+        weights = model["content"]["weights"]
+        results = []
+        for check in suite["content"]["checks"]:
+            ds = registry.by_name(check["dataset_name"])
+            rows = ds["content"]["rows"] if ds else []
+            max_err = max(
+                (abs(weights["w"] * float(row["x"][0]) + weights["b"]
+                     - float(row["y"])) for row in rows),
+                default=0.0)
+            results.append({
+                "dataset_name": check["dataset_name"],
+                "max_error": max_err,
+                "threshold": check["max_error"],
+                "passed": max_err <= check["max_error"]})
+        report = {"model_id": model["artifact_id"],
+                  "suite_name": intent["suite_name"],
+                  "results": results,
+                  "passed": all(r["passed"] for r in results)}
+        registered = registry.register(
+            "eval_report",
+            f"{intent['model_name']}.{intent['suite_name']}.report",
+            report, created_by=run_id or "unknown",
+            parents=[model["artifact_id"]])
+        return {"kind": "eval_run", "model_name": intent["model_name"],
+                "passed": report["passed"],
+                "report_id": registered["artifact_id"]}
+
+    def _model_infer(self, intent: dict) -> dict:
+        resolved = self._resolve_weights(intent["model_name"])
+        if resolved is None:
+            return {"kind": "model_infer",
+                    "error": f"unknown model {intent['model_name']!r}"}
+        weights, art = resolved
+        x = float(intent["x"][0] if isinstance(intent["x"], list)
+                  else intent["x"])
+        y = weights["w"] * x + weights["b"]
+        return {"kind": "model_infer", "model_name": intent["model_name"],
+                "x": x, "y": y, "artifact_id": art["artifact_id"]}
+
+    def _train_start(self, intent: dict, intent_id: str, run_id) -> dict:
+        """Admitted training: submit a governed, resumable TrainJob."""
+        if self.run_manager is None:
+            return {"kind": "train_start", "error": "no run manager attached"}
+        dataset = self.run_manager.registry.by_name(intent["dataset_name"])
+        if dataset is None:
+            return {"kind": "train_start",
+                    "error": f"unknown dataset {intent['dataset_name']!r}"}
+        train_run_id = self.run_manager.submit_train(
+            parent_run_id=run_id or "unknown",
+            intent_id=intent_id,
+            train_spec=intent["spec"],
+            model_name=intent["model_name"],
+            dataset_name=intent["dataset_name"],
+            dataset_rows=dataset["content"]["rows"],
+            epochs=int(intent.get("epochs", 50)),
+            lr=float(intent.get("lr", 0.05)),
+            checkpoint_every=int(intent.get("checkpoint_every", 10)),
+            suite_name=intent.get("suite_name"))
+        return {"kind": "train_start", "train_run_id": train_run_id}
 
     def _spawn_run(self, intent: dict, intent_id: str, run_id) -> dict:
         """Admitted fan-out: submit the child to the attached RunManager.

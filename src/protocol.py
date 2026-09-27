@@ -30,16 +30,26 @@ SCHED_ENQUEUED = "sched.enqueued"
 SCHED_DEQUEUED = "sched.dequeued"
 SCHED_COMPLETED = "sched.completed"
 
+# Model-subsystem record types (M3)
+REGISTRY_PUBLISHED = "registry.published"
+TRAIN_STARTED = "train.started"
+TRAIN_EPOCH = "train.epoch"
+TRAIN_CHECKPOINT = "train.checkpoint"
+TRAIN_FINISHED = "train.finished"
+
 RECORD_TYPES = frozenset({
     RUN_STARTED, RUN_RESUMED, RUN_SPAWNED, MODEL_TURN,
     INTENT_PROPOSED, INTENT_ADMITTED, INTENT_DENIED,
     EFFECT_EXECUTED, RUN_FINISHED,
     SCHED_ENQUEUED, SCHED_DEQUEUED, SCHED_COMPLETED,
+    REGISTRY_PUBLISHED, TRAIN_STARTED, TRAIN_EPOCH, TRAIN_CHECKPOINT,
+    TRAIN_FINISHED,
 })
 
 INTENT_KINDS = frozenset({
     "write_file", "read_file", "list_dir", "run_command", "fetch_url",
-    "spawn_run",
+    "spawn_run", "train.start", "train.finetune", "eval.run", "model.infer",
+    "model.route",
 })
 
 
@@ -67,6 +77,29 @@ def validate_intent(intent) -> None:
             raise ValueError("spawn_run requires child_goal")
         if not isinstance(intent.get("child_capabilities"), dict):
             raise ValueError("spawn_run requires child_capabilities")
+    if kind in ("train.start", "train.finetune"):
+        if not isinstance(intent.get("dataset_name"), str) or \
+                not intent.get("dataset_name"):
+            raise ValueError(f"{kind} requires dataset_name")
+        if not isinstance(intent.get("model_name") or
+                          intent.get("adapter_name"), str):
+            raise ValueError(f"{kind} requires model_name or adapter_name")
+    if kind == "train.start" and not isinstance(intent.get("spec"), dict):
+        raise ValueError("train.start requires a spec object")
+    if kind == "train.finetune" and \
+            not isinstance(intent.get("suite_name"), str):
+        raise ValueError("train.finetune requires suite_name")
+    if kind == "eval.run":
+        for field in ("model_name", "suite_name"):
+            if not isinstance(intent.get(field), str) or not intent.get(field):
+                raise ValueError(f"eval.run requires {field}")
+    if kind in ("model.infer", "model.route"):
+        if "x" not in intent:
+            raise ValueError(f"{kind} requires x")
+        name_field = "model_name" if kind == "model.infer" else "router_name"
+        if not isinstance(intent.get(name_field), str) or \
+                not intent.get(name_field):
+            raise ValueError(f"{kind} requires {name_field}")
 
 
 ENVELOPE_FIELDS = frozenset({"v", "seq", "ts", "type", "payload", "prev", "hash"})

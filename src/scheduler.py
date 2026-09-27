@@ -6,29 +6,40 @@ single-writer; appends to the shared system journal are serialized by a lock
 inside RunManager.
 """
 
+import json
 import os
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 
 from agent import Agent
 from ledger import Ledger
 from model import CannedModel
-from protocol import SCHED_COMPLETED, SCHED_DEQUEUED, SCHED_ENQUEUED
+from protocol import (
+    RUN_FINISHED, RUN_RESUMED, SCHED_COMPLETED, SCHED_DEQUEUED,
+    SCHED_ENQUEUED, TRAIN_CHECKPOINT, TRAIN_EPOCH, TRAIN_FINISHED,
+    TRAIN_STARTED,
+)
+from registry import Registry
+from trainer import ToyTrainer
 
 
 class RunSpec:
     def __init__(self, goal, capabilities, model=None, steps=None, run_id=None,
-                 clock=None, max_turns=20, max_total_tokens=None):
-        if model is None and steps is None:
+                 clock=None, max_turns=20, max_total_tokens=None,
+                 job_kind="agent"):
+        if job_kind == "agent" and model is None and steps is None:
             raise ValueError("RunSpec needs a model or canned steps")
         self.goal = goal
         self.capabilities = capabilities or {}
         self.model = model if model is not None else CannedModel(steps)
+        self.steps = steps
         self.run_id = run_id
         self.clock = clock
         self.max_turns = max_turns
         self.max_total_tokens = max_total_tokens
         self.parent_run_id = None
+        self.job_kind = job_kind
 
 
 class RunManager:
@@ -47,6 +58,55 @@ class RunManager:
         self._counter = 0
         self._queue = []
         self._sysj_open = False
+        self._registry = None
+
+    @property
+    def registry(self) -> Registry:
+        if self._registry is None:
+            self._registry = Registry(self.runs_dir)
+        return self._registry
+
+    def _train_finished(self, run_id: str) -> bool:
+        """True when a train journal exists for this id and already finished —
+        such an id is done; a new submission must not resume it."""
+        path = os.path.join(self.runs_dir, run_id, "journal.jsonl")
+        if not os.path.exists(path):
+            return False
+        with open(path) as f:
+            for line in f:
+                if '"train.finished"' in line:
+                    return True
+        return False
+
+    def submit_train(self, parent_run_id, intent_id, train_spec, model_name,
+                     dataset_name, dataset_rows, epochs, lr,
+                     checkpoint_every, slow_epoch_ms=0, suite_name=None,
+                     adapter_name=None, parent_id=None, init_weights=None) -> str:
+        """Fan-out into a governed training run (M3-2); finetune (M3-4) adds
+        adapter publishing from the parent's weights. An unfinished journal
+        with the same id resumes; a finished one gets a fresh suffix."""
+        base = f"{parent_run_id}.train-{intent_id}"
+        run_id = base
+        suffix = 2
+        while self._train_finished(run_id):
+            run_id = f"{base}-{suffix}"
+            suffix += 1
+        spec = RunSpec(goal=f"train {model_name}", capabilities={},
+                       run_id=run_id, job_kind="train")
+        spec.train_spec = train_spec
+        spec.model_name = model_name
+        spec.dataset_name = dataset_name
+        spec.dataset_rows = dataset_rows
+        spec.epochs = epochs
+        spec.lr = lr
+        spec.checkpoint_every = checkpoint_every
+        spec.slow_epoch_ms = slow_epoch_ms
+        spec.suite_name = suite_name
+        spec.adapter_name = adapter_name
+        spec.parent_id = parent_id
+        spec.init_weights = init_weights
+        spec.parent_run_id = parent_run_id
+        return self.submit(spec)
 
     def _ensure_open(self):
         if not self._sysj_open:
@@ -56,6 +116,7 @@ class RunManager:
     def submit(self, spec: RunSpec) -> str:
         with self._lock:
             self._ensure_open()
+            self.sysj.reload()  # seq/prev come from the file, not memory
             if spec.run_id is None:
                 self._counter += 1
                 spec.run_id = f"run-{self._counter}"
@@ -83,43 +144,161 @@ class RunManager:
         """Execute any queued work (including dynamic submissions) to completion."""
         return self.run_all()
 
+    def model_access_for(self, run_id: str) -> dict:
+        """Registry-derived access map injected into run capabilities (M3-3).
+        The monitor stays pure — the scheduler boundary computes the view:
+        'verified' for gated-and-passed artifacts, 'creator' for the run (or
+        its submitting parent) that created them."""
+        access = {}
+        for kind in ("model", "adapter"):
+            for art in self.registry.all(kind):
+                created_by = art["lineage"]["created_by"]
+                if self.registry.gate_status(art["name"]) == "verified":
+                    access[art["name"]] = "verified"
+                elif created_by == run_id or \
+                        created_by.startswith(run_id + "."):
+                    access[art["name"]] = "creator"
+        return access
+
     def _execute(self, spec: RunSpec) -> str:
         with self._lock:
             self.sysj.append(SCHED_DEQUEUED, {
                 "run_id": spec.run_id,
                 "worker": threading.current_thread().name})
-        run_dir = os.path.join(self.runs_dir, spec.run_id)
-        agent = Agent(
-            journal_path=os.path.join(run_dir, "journal.jsonl"),
-            run_id=spec.run_id,
-            goal=spec.goal,
-            capabilities=spec.capabilities,
-            model=spec.model,
-            workspace=os.path.join(run_dir, "workspace"),
-            clock=spec.clock,
-            max_turns=spec.max_turns,
-            max_total_tokens=spec.max_total_tokens,
-            read_roots=spec.capabilities.get("allow_read_paths") or [],
-            run_manager=self)
-        try:
-            finished = agent.run()
-            answer = finished["payload"]["answer"]
-            outcome = ("budget_exhausted" if "budget" in answer else "finished")
-        except Exception as e:  # noqa: BLE001 — failure isolation is the point
-            answer = f"{type(e).__name__}: {e}"
-            outcome = "failed"
-        tokens_in = tokens_out = 0
-        for rec in agent.journal.records:
-            if rec["type"] == "model.turn":
-                usage = rec["payload"].get("usage") or {}
-                tokens_in += int(usage.get("input_tokens") or 0)
-                tokens_out += int(usage.get("output_tokens") or 0)
+        if spec.job_kind == "train":
+            outcome, answer = self._run_training(spec)
+            tokens_in = tokens_out = 0
+        else:
+            run_dir = os.path.join(self.runs_dir, spec.run_id)
+            agent = Agent(
+                journal_path=os.path.join(run_dir, "journal.jsonl"),
+                run_id=spec.run_id,
+                goal=spec.goal,
+                capabilities=dict(spec.capabilities),
+                model=spec.model,
+                workspace=os.path.join(run_dir, "workspace"),
+                clock=spec.clock,
+                max_turns=spec.max_turns,
+                max_total_tokens=spec.max_total_tokens,
+                read_roots=spec.capabilities.get("allow_read_paths") or [],
+                run_manager=self)
+            try:
+                finished = agent.run()
+                answer = finished["payload"]["answer"]
+                outcome = ("budget_exhausted" if "budget" in answer
+                           else "finished")
+            except Exception as e:  # noqa: BLE001 — isolation is the point
+                answer = f"{type(e).__name__}: {e}"
+                outcome = "failed"
+            tokens_in = tokens_out = 0
+            for rec in agent.journal.records:
+                if rec["type"] == "model.turn":
+                    usage = rec["payload"].get("usage") or {}
+                    tokens_in += int(usage.get("input_tokens") or 0)
+                    tokens_out += int(usage.get("output_tokens") or 0)
         with self._lock:
             self.sysj.append(SCHED_COMPLETED, {
                 "run_id": spec.run_id, "outcome": outcome,
                 "answer": answer[:80],
                 "tokens_in": tokens_in, "tokens_out": tokens_out})
         return outcome
+
+    def _run_training(self, spec: RunSpec):
+        """A TrainJob: journaled, checkpointed, resumable (M3-2)."""
+        run_dir = os.path.join(self.runs_dir, spec.run_id)
+        journal = Ledger(os.path.join(run_dir, "journal.jsonl"),
+                         clock=spec.clock)
+        journal.open()
+        try:
+            job_id = spec.run_id
+            started = finished_record = None
+            last_checkpoint = None
+            for rec in journal.records:
+                rtype, payload = rec["type"], rec["payload"]
+                if rtype == TRAIN_STARTED:
+                    started = rec
+                elif rtype == TRAIN_FINISHED:
+                    finished_record = rec
+                elif rtype == TRAIN_CHECKPOINT:
+                    last_checkpoint = payload
+            if finished_record is not None:
+                return ("finished",
+                        finished_record["payload"].get("answer", "trained"))
+            if started is None:
+                dataset = self.registry.by_name(spec.dataset_name)
+                journal.append(TRAIN_STARTED, {
+                    "job_id": job_id, "spec": spec.train_spec,
+                    "dataset_id": dataset["artifact_id"] if dataset else None,
+                    "epochs": spec.epochs, "lr": spec.lr})
+            else:
+                journal.append(RUN_RESUMED, {
+                    "run_id": spec.run_id,
+                    "from_seq": journal.cursor - 1})
+            init = None
+            if last_checkpoint:
+                with open(os.path.join(run_dir, "workspace",
+                                       last_checkpoint["artifact_path"])) as f:
+                    init = json.load(f)
+            elif spec.init_weights:
+                init = dict(spec.init_weights)
+                init["epoch"] = -1
+            store_dir = os.path.join(run_dir, "workspace", "artifacts")
+            os.makedirs(store_dir, exist_ok=True)
+
+            def on_epoch(epoch, loss):
+                journal.append(TRAIN_EPOCH, {"job_id": job_id,
+                                             "epoch": epoch, "loss": loss})
+
+            def on_checkpoint(epoch, weights):
+                artifact_path = f"artifacts/checkpoint-{epoch}.json"
+                with open(os.path.join(run_dir, "workspace", artifact_path),
+                          "w") as f:
+                    json.dump(weights, f, sort_keys=True)
+                journal.append(TRAIN_CHECKPOINT, {
+                    "job_id": job_id, "epoch": epoch,
+                    "artifact_path": artifact_path})
+
+            if spec.slow_epoch_ms:
+                base_on_epoch = on_epoch
+
+                def on_epoch(epoch, loss):
+                    time.sleep(spec.slow_epoch_ms / 1000.0)
+                    base_on_epoch(epoch, loss)
+
+            result = ToyTrainer().train(
+                spec.dataset_rows, spec.epochs, spec.lr, init=init,
+                on_epoch=on_epoch, on_checkpoint=on_checkpoint,
+                checkpoint_every=spec.checkpoint_every)
+            if spec.adapter_name:
+                registered = self.registry.register(
+                    "adapter", spec.adapter_name,
+                    {"parent_id": spec.parent_id,
+                     "weights": {"w": result["w"], "b": result["b"]}},
+                    created_by=spec.run_id, parents=[spec.parent_id],
+                    gate={"suite_name": spec.suite_name}
+                    if spec.suite_name else None)
+            else:
+                model_content = {
+                    "weights": {"w": result["w"], "b": result["b"]},
+                    "spec": spec.train_spec,
+                    "dataset_name": spec.dataset_name}
+                registered = self.registry.register(
+                    "model", spec.model_name, model_content,
+                    created_by=spec.run_id,
+                    gate={"suite_name": spec.suite_name} if spec.suite_name
+                    else None)
+            journal.append(TRAIN_FINISHED, {
+                "job_id": job_id, "epochs": spec.epochs,
+                "final_loss": result["final_loss"],
+                "model_name": spec.model_name,
+                "artifact_id": registered["artifact_id"]})
+            answer = (f"model registered: {spec.model_name} -> "
+                      f"{registered['artifact_id']}")
+            journal.append(RUN_FINISHED, {"run_id": spec.run_id,
+                                          "answer": answer})
+            return "finished", answer
+        finally:
+            journal.close()
 
     def run_all(self, max_workers=None) -> dict:
         """Execute the queue until it drains, including dynamic submissions."""
