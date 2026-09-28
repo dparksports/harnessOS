@@ -70,7 +70,24 @@ class Agent:
                     registry=self.run_manager.registry
                     if self.run_manager else None)
 
-            # Reprocess dangling work left by a crash (SPEC.md resume semantics)
+            # Reprocess dangling work left by a crash (SPEC.md resume
+            # semantics). Order matters: a trailing model.turn whose response
+            # was never processed is re-emitted first (the journaled response
+            # is replayed — the model is not called again), then dangling
+            # intents, then unexecuted admitted effects.
+            if state["trailing_turn"] is not None:
+                t = state["trailing_turn"]
+                response = t["response"]
+                if response.get("kind") == "intent":
+                    intent_id = response.get("_id") or \
+                        f"intent-{t['index'] + 1}"
+                    receipt = self._process_intent(response["intent"],
+                                                   intent_id)
+                    if receipt and receipt.get("__waiting__"):
+                        return {"__waiting__": True, "intent_id": intent_id}
+                elif response.get("kind") == "final":
+                    return self.journal.append(RUN_FINISHED, {
+                        "run_id": self.run_id, "answer": response["answer"]})
             if state["pending_intent"] is not None:
                 pending = state["pending_intent"]
                 receipt = self._process_intent(pending["intent"],
@@ -491,7 +508,8 @@ class Agent:
         started = finished = None
         model_turns = 0
         cumulative_tokens = 0
-        last_proposed = None        # intent.proposed awaiting a decision
+        trailing_turn = None         # model.turn awaiting processing
+        last_proposed = None         # intent.proposed awaiting a decision
         admitted_not_executed = None  # decided admit awaiting its effect
         for rec in self.journal.records:
             rtype, payload = rec["type"], rec["payload"]
@@ -499,29 +517,40 @@ class Agent:
                 continue
             if rtype == RUN_STARTED:
                 started = rec
+                trailing_turn = None
             elif rtype == RUN_FINISHED:
                 finished = rec
+                trailing_turn = None
             elif rtype == MODEL_TURN:
                 model_turns += 1
                 usage = payload.get("usage") or {}
                 cumulative_tokens += int(usage.get("input_tokens") or 0) \
                     + int(usage.get("output_tokens") or 0)
+                trailing_turn = {"index": payload["index"],
+                                 "response": payload["response"]}
             elif rtype == INTENT_PROPOSED:
                 last_proposed = payload
+                trailing_turn = None
             elif rtype == INTENT_ADMITTED:
                 admitted_not_executed = {
                     "intent_id": payload["intent_id"],
                     "intent": last_proposed["intent"],
                 }
                 last_proposed = None
+                trailing_turn = None
             elif rtype == INTENT_DENIED:
                 last_proposed = None
+                trailing_turn = None
             elif rtype == EFFECT_EXECUTED:
                 admitted_not_executed = None
+                trailing_turn = None
+            else:
+                trailing_turn = None
         return {
             "started": started, "finished": finished,
             "model_turns": model_turns,
             "cumulative_tokens": cumulative_tokens,
+            "trailing_turn": trailing_turn,
             "pending_intent": last_proposed,
             "admitted_not_executed": admitted_not_executed,
         }

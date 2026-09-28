@@ -5,11 +5,14 @@ trailing line (crash mid-write) by truncating to the last good offset, then
 verifies the chain — an invalid journal is never appended to.
 """
 
+import hashlib
+import hashlib
 import json
 import os
 from datetime import datetime, timezone
 
-from protocol import GENESIS_PREV, PROTOCOL_VERSION, record_hash, validate_record
+from protocol import (GENESIS_PREV, JOURNAL_SNAPSHOT, PROTOCOL_VERSION,
+                      record_hash, validate_record)
 
 
 class ChainError(Exception):
@@ -146,3 +149,62 @@ def verify_chain(records) -> None:
         if record_hash(rec) != rec["hash"]:
             raise ChainError(f"hash mismatch at seq {i}")
         prev = rec["hash"]
+
+
+def compact_journal(path: str, keep_tail: int = 1) -> dict:
+    """M8-0: manage journal growth. Verify, archive records 0..N-keep_tail-1
+    verbatim (a self-verifying chain segment), then rewrite the live file as
+    a `journal.snapshot` record plus the re-chained tail. Nothing is lost:
+    the archive digest is bound into the snapshot record. Offline operation —
+    run while no Ledger instance holds the file open."""
+    with open(path, "rb") as f:
+        raw = f.read()
+    lines = [l for l in raw.split(b"\n") if l.strip()]
+    records = [json.loads(l) for l in lines]
+    verify_chain(records)
+    if len(records) <= keep_tail:
+        return {"compacted": False, "records": len(records),
+                "archived": 0, "archive": None}
+    cut = len(records) - keep_tail
+    archived_lines = lines[:cut]
+    tail = records[cut:]
+    n = 1
+    archive_path = f"{path}.archive-{n}.jsonl"
+    while os.path.exists(archive_path):
+        n += 1
+        archive_path = f"{path}.archive-{n}.jsonl"
+    archive_bytes = b"\n".join(archived_lines) + b"\n"
+    with open(archive_path, "wb") as f:
+        f.write(archive_bytes)
+    archive_digest = "sha256:" + hashlib.sha256(archive_bytes).hexdigest()
+    last_archived = json.loads(archived_lines[-1])
+    snapshot = {
+        "v": PROTOCOL_VERSION, "seq": 0,
+        "ts": wall_clock(), "type": JOURNAL_SNAPSHOT,
+        "payload": {"covers_seq": last_archived["seq"],
+                    "records": cut,
+                    "archived_path": os.path.basename(archive_path),
+                    "digest": archive_digest},
+        "prev": GENESIS_PREV,
+    }
+    snapshot["hash"] = record_hash(snapshot)
+    new_records = [snapshot]
+    prev_hash = snapshot["hash"]
+    for i, rec in enumerate(tail):
+        new_rec = dict(rec)
+        new_rec["seq"] = i + 1
+        new_rec["prev"] = prev_hash
+        new_rec["hash"] = record_hash(new_rec)
+        prev_hash = new_rec["hash"]
+        new_records.append(new_rec)
+    tmp = path + ".new"
+    with open(tmp, "wb") as f:
+        for rec in new_records:
+            f.write(json.dumps(rec, sort_keys=True, separators=(",", ":"),
+                               ensure_ascii=False).encode("utf-8") + b"\n")
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, path)
+    return {"compacted": True, "records": len(new_records),
+            "archived": cut, "archive": archive_path,
+            "digest": archive_digest}

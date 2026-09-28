@@ -133,12 +133,43 @@ def main():
     if not args or args[0] not in ("replay", "profile", "search",
                                    "cost-curve", "approvals", "approve",
                                    "reject", "facts", "serve", "ps", "logs",
-                                   "cat", "grant", "revoke", "projects"):
+                                   "cat", "grant", "revoke", "projects",
+                                   "compact", "backup", "restore", "doctor",
+                                   "stats"):
         sys.exit("usage: python3 src/cli.py replay|profile <journal.jsonl> | "
                  "search <query> [runs_dir] | "
                  "cost-curve <manual_journal> <skill_journal> | "
                  "approvals [runs_dir] | approve|reject <ask_file> | "
                  "facts [runs_dir]")
+    if args[0] == "compact":
+        from ledger import compact_journal
+        keep_tail = int(args[args.index("--keep-tail") + 1]) \
+            if "--keep-tail" in args else 1
+        report = compact_journal(args[1], keep_tail=keep_tail)
+        print(json.dumps(report, indent=1))
+        sys.exit(0)
+    if args[0] == "backup":
+        from backup import backup_namespace
+        print(json.dumps(backup_namespace(args[1], args[2]), indent=1))
+        sys.exit(0)
+    if args[0] == "restore":
+        from backup import restore_namespace
+        print(json.dumps(restore_namespace(args[1], args[2]), indent=1))
+        sys.exit(0)
+    if args[0] == "doctor":
+        from doctor import run_doctor
+        failures = run_doctor(args[1] if len(args) > 1 else "runs")
+        if failures:
+            for f in failures:
+                print(f"FAIL {f}")
+            sys.exit(1)
+        print("doctor: all components PASS")
+        sys.exit(0)
+    if args[0] == "stats":
+        from doctor import namespace_stats
+        for line in namespace_stats(args[1] if len(args) > 1 else "runs"):
+            print(line)
+        sys.exit(0)
     if args[0] == "facts":
         from registry import Registry
         runs_dir = args[1] if len(args) > 1 else "runs"

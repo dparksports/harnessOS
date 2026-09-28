@@ -3,8 +3,9 @@
 Prompt chains: `prompts/` (M0: P0–P6), `prompts/v0.2/` (V0–V4),
 `prompts/m1/` (M1-0…M1-5), `prompts/m3/` (M3-0…M3-6), `prompts/m4/`
 (M4-0…M4-6), `prompts/m5/` (M5-0…M5-6), `prompts/m6/` (M6-0…M6-6),
-`prompts/m7/` (M7-0…M7-6), `prompts/m8/` (written, not yet executed).
-Executed in order; acceptance = commands exit 0.
+`prompts/m7/` (M7-0…M7-6), `prompts/m8/` (M8-0…M8-5), `prompts/m9/`
+(written, not yet executed). Executed in order; acceptance = commands
+exit 0.
 
 | Milestone | Status |
 |---|---|
@@ -15,7 +16,45 @@ Executed in order; acceptance = commands exit 0.
 | M4 — experience and learning | complete, pushed |
 | M5 — the believe pipe | complete, pushed |
 | M6 — the platform | complete, pushed |
-| M7 — the fast path | complete |
+| M7 — the fast path | complete, pushed |
+| M8 — resilience and operations | complete |
+| M9 — convergence (audit closure) | prompts written, not yet executed |
+
+## Milestone 8 close-out
+
+- **M8-0**: `Ledger.compact_journal` — verify, archive the prefix verbatim
+  (a self-verifying chain segment), bind its digest into a
+  `journal.snapshot` record, rewrite the live file atomically. CLI
+  `compact --keep-tail N`. Compacted journals replay, audit, and resume.
+- **M8-1**: `src/backup.py` + `cli.py backup | restore` — hash-manifested
+  namespace backups; restore verifies every file BEFORE touching the
+  destination; derived caches excluded (they rebuild).
+- **M8-2**: the chaos matrix — `src/chaos.py` + `demo/run_worker.py`.
+  Crash positions induced deterministically (seed the reference prefix,
+  byte-identical to a crash after record k), resume to completion, compare
+  semantic state. **The matrix caught a real resume bug**: a crash between
+  `model.turn` and `intent.proposed` lost the turn's work (the response was
+  journaled but never processed, and resume skipped past it). Fixed: a
+  trailing unprocessed turn is re-emitted on resume (journaled response
+  replayed, model not re-called). The matrix also proves detection: a
+  planted semantic break (an injected extra effect) is flagged at every
+  position.
+- **M8-3**: `src/migrations.py` — ordered, additive, idempotent journal
+  transforms with pre-migration archiving and a non-additive rejection;
+  sample migration `backfill-usage` (chars/4 estimate, marked
+  `usage_estimated`).
+- **M8-4**: `cli.py doctor` (every journal + registry verified, approvals
+  parsed, disk reported; exit 1 names the file and seq) and `cli.py stats`
+  (per-journal sizes, runs by outcome, token totals, claims by verdict,
+  cache hit rate). Both read-only.
+- **M8-5**: `demo/resilience_demo.py` — five beats all passing: the chaos
+  matrix (15 positions, zero diverged), train kill-resume with
+  byte-identical artifacts, compaction, the backup drill (corrupt backup
+  refused), the migration dry-run, doctor + stats. All eight demos PASS.
+- **Acceptance:** 208 tests green; all eight demos PASS; every journal in
+  the namespace verifiable via `cli.py doctor`.
+
+## Milestone 7 close-out
 | M8 — resilience and operations | prompts written, not yet executed |
 
 ## Milestone 7 close-out

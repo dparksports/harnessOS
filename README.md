@@ -252,6 +252,43 @@ The efficiency plan's final stages land with numbers, not prose:
 - **Demo**: `.venv/bin/python demo/speed_demo.py` — naive 485 tokens →
   memoized 0 tokens; tiered dispatch shown; quota enforced.
 
+## Milestone 8 — resilience and operations
+
+The OS is boring to operate: it survives crashes, upgrades, and time.
+
+- **Compaction** (`Ledger.compact_journal`): journals manage their own
+  growth — the prefix archives as a self-verifying chain segment, its digest
+  bound into a `journal.snapshot` record; the compacted journal replays.
+- **Backup / restore** (`cli.py backup | restore`): hash-manifested,
+  all-or-nothing restore with chain verification; derived caches excluded
+  (they rebuild).
+- **The chaos matrix** (`src/chaos.py`): crash at *every* seq position of a
+  canonical run (deterministic prefix truncation), resume, prove semantic
+  equivalence — the systematic version of the M0 kill-resume proof. Also
+  proven for training: resumed runs produce byte-identical model artifacts.
+- **The migration harness** (`src/migrations.py`): ordered, additive,
+  idempotent journal transforms with pre-migration archiving and a sample
+  `backfill-usage` migration.
+- **Doctor & stats** (`cli.py doctor | stats`): every journal verified,
+  approvals parsed, disk reported; read-only.
+- **Demo**: `.venv/bin/python demo/resilience_demo.py` — five beats.
+
+## Architecture in ten lines
+
+1. One journal format: append-only, hash-chained, JSON Lines.
+2. One pure monitor: `decide(intent, capabilities) → admit | deny | ask`.
+3. One effect rule: nothing side-effecting happens outside an admitted,
+   journaled intent.
+4. Two pipes: the write pipe (M0) and the believe pipe (M5, claims → facts).
+5. Runs, models, skills, workflows, facts: immutable content-addressed
+   artifacts with lineage (M3).
+6. The scheduler multiplexes runs with budgets and quotas (M1, M7).
+7. Memory, skills, and the distiller turn runs into reusable experience (M4).
+8. Workflows, packages, endpoints, projects make it a platform (M6).
+9. Prefix discipline, memoization, tiering make it fast (M7).
+10. Compaction, chaos tests, backups, migrations, and the doctor make it
+    boring to operate (M8).
+
 ## Roadmap
 
 ![Roadmap](docs/roadmap.svg)
