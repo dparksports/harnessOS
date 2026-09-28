@@ -41,6 +41,31 @@ def _record_doc(run_id: str, rec: dict):
         return f"denied {payload.get('intent_id')}: {payload.get('reason')}"
     if rtype == "run.finished":
         return f"finished: {payload.get('answer')}"
+    if rtype == "claim.observed":
+        return (f"claim from {payload.get('source_ref')} "
+                f"({payload.get('source_kind')})")
+    if rtype == "claim.verdict":
+        return f"claim verdict {payload.get('verdict')} via {payload.get('method')}"
+    if rtype == "run.spawned":
+        return (f"spawned child {payload.get('child_run_id')}: "
+                f"{payload.get('child_goal')}")
+    if rtype == "train.finished":
+        return (f"trained model {payload.get('model_name')} "
+                f"(final loss {payload.get('final_loss')})")
+    if rtype == "sched.completed":
+        return (f"run {payload.get('run_id')} completed: "
+                f"{payload.get('outcome')}")
+    if rtype == "registry.published":
+        return f"published {payload.get('kind')} {payload.get('name')}"
+    if rtype == "run.forked":
+        return (f"forked from {payload.get('source_run_id')} "
+                f"at seq {payload.get('from_seq')}")
+    if rtype == "run.replayed":
+        return f"replayed {payload.get('of_run_id')}"
+    if rtype == "grant.granted":
+        return f"granted {json.dumps(payload.get('capabilities'))} to {payload.get('run_id')}"
+    if rtype == "quota.exceeded":
+        return f"quota exceeded for {payload.get('project') or 'project'}"
     return None
 
 
@@ -80,6 +105,11 @@ class MemoryIndex:
                 with open(journal) as f:
                     records = [json.loads(line) for line in f if line.strip()]
                 self.index_journal(name, records)
+            system = os.path.join(self.runs_dir, "system.journal.jsonl")
+            if os.path.isfile(system):
+                with open(system) as f:
+                    records = [json.loads(line) for line in f if line.strip()]
+                self.index_journal("system", records)
         self.save()
         return self
 

@@ -230,7 +230,14 @@ class Agent:
                     "run_id": self.run_id, "intent_id": intent_id,
                     "receipt": receipt,
                 })
-                self._maybe_claim(intent, receipt, intent_id)
+                waiting = self._maybe_claim(intent, receipt, intent_id)
+                if receipt.get("kind") == "spawn_run":
+                    self.journal.append(RUN_SPAWNED, {
+                        "run_id": self.run_id,
+                        "child_run_id": receipt["child_run_id"],
+                        "child_goal": intent["child_goal"]})
+                if waiting:
+                    return waiting
                 return receipt
             if prior is False:
                 self.journal.append(INTENT_DENIED, {

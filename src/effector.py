@@ -194,6 +194,18 @@ class Effector:
             f"{intent['model_name']}.{intent['suite_name']}.report",
             report, created_by=run_id or "unknown",
             parents=[model["artifact_id"]])
+        # M9-2 unification: the gate verdict is itself a verified/rejected
+        # fact in the ledger, so gate_status reads facts like every other
+        # verified claim
+        registry.register(
+            "fact", f"fact:model-gate:{intent['model_name']}:"
+                    f"{intent['suite_name']}",
+            {"claim_kind": "model-gate", "model_id": model["artifact_id"],
+             "model_name": intent["model_name"],
+             "suite_name": intent["suite_name"],
+             "passed": report["passed"]},
+            created_by=run_id or "unknown",
+            parents=[model["artifact_id"]])
         return {"kind": "eval_run", "model_name": intent["model_name"],
                 "passed": report["passed"],
                 "report_id": registered["artifact_id"]}

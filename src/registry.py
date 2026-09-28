@@ -7,6 +7,7 @@ never mutated: its id is its identity.
 """
 
 import hashlib
+import hmac
 import json
 import os
 import threading
@@ -22,8 +23,9 @@ ARTIFACT_KINDS = frozenset({
 
 
 class Registry:
-    def __init__(self, runs_dir: str):
+    def __init__(self, runs_dir: str, signing_key: str = None):
         self.runs_dir = os.path.abspath(runs_dir)
+        self.signing_key = signing_key
         os.makedirs(self.runs_dir, exist_ok=True)
         self.journal = Ledger(
             os.path.join(self.runs_dir, "registry.journal.jsonl"))
@@ -146,8 +148,10 @@ class Registry:
                 "lineage": payload["lineage"], "gate": payload["gate"]}
 
     def gate_status(self, name: str) -> str:
-        """'verified' iff the artifact declares a gate and its latest matching
-        eval report passed; anything else is 'quarantined' (or 'unknown')."""
+        """M9-2 unification: 'verified' iff a model-gate FACT exists for this
+        artifact id + suite with passed=true, and no later gate fact for the
+        same pair has passed=false. Facts are published by eval runs; the
+        latest fact per (model, suite) pair is authoritative."""
         art = self.by_name(name)
         if art is None:
             return "unknown"
@@ -159,9 +163,11 @@ class Registry:
         latest = None
         for rec in self._all_records():
             payload = rec["payload"]
-            if payload["kind"] != "eval_report":
+            if payload.get("kind") != "fact":
                 continue
             content = self._read_content(payload["artifact_id"])
+            if content.get("claim_kind") != "model-gate":
+                continue
             if content.get("model_id") == model_id \
                     and content.get("suite_name") == suite_name:
                 latest = content
@@ -193,8 +199,18 @@ class Registry:
         return None
 
     def install_package(self, package: dict, installer_run_id: str) -> dict:
-        """M6-2: checksum-verified skill package installation. A tampered
-        package fails loudly; upgrades append (immutability)."""
+        """M6-2 + M9-5: checksum-verified, signature-enforced installation."""
+        if not isinstance(package, dict):
+            raise ValueError("package must be an object")
+        if self.signing_key:
+            sig = package.get("signature", "")
+            body = {k: v for k, v in package.items() if k != "signature"}
+            expected = "hmac:" + hmac.new(
+                self.signing_key.encode(),
+                canonicalize(body), hashlib.sha256).hexdigest()
+            if not sig or not hmac.compare_digest(
+                    sig, expected):
+                raise ValueError("package signature mismatch or missing")
         if not isinstance(package, dict):
             raise ValueError("package must be an object")
         skill_name = package.get("skill_name")

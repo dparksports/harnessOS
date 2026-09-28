@@ -83,14 +83,22 @@ class TieredCannedModel:
 
 class OpenAICompatModel:
     def __init__(self, base_url: str, api_key: str, model_name: str,
-                 timeout: int = 30):
+                 timeout: int = 30, routine_model_name: str = None):
         self.base_url = base_url.rstrip("/")
         self.api_key = api_key
         self.model_name = model_name
+        self.routine_model_name = routine_model_name or model_name
         self.timeout = timeout
         self.last_usage = None  # set per turn; the agent consumes it
 
-    def turn(self, index, context):
+    def model_for(self, tier: str):
+        """M9-3: real-model tiering — returns a view that turns with the
+        tier's model name against the same endpoint."""
+        name = self.routine_model_name if tier == "routine" \
+            else self.model_name
+        return _EndpointView(self, name)
+
+    def turn_with(self, model_name: str, index: int, context: str) -> dict:
         messages = [
             {"role": "system", "content": SYSTEM_PROMPT},
             {"role": "user", "content": context},
@@ -99,7 +107,7 @@ class OpenAICompatModel:
             resp = requests.post(
                 f"{self.base_url}/chat/completions",
                 headers={"Authorization": f"Bearer {self.api_key}"},
-                json={"model": self.model_name, "messages": messages},
+                json={"model": model_name, "messages": messages},
                 timeout=self.timeout,
             )
             resp.raise_for_status()
@@ -121,3 +129,15 @@ class OpenAICompatModel:
                     continue
                 return {"kind": "final", "answer": "model produced invalid output"}
         return {"kind": "final", "answer": "model produced invalid output"}
+
+    def turn(self, index, context):
+        return self.turn_with(self.model_name, index, context)
+
+
+class _EndpointView:
+    def __init__(self, parent, model_name):
+        self.parent = parent
+        self.model_name = model_name
+
+    def turn(self, index, context):
+        return self.parent.turn_with(self.model_name, index, context)

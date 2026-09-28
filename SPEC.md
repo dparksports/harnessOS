@@ -155,6 +155,16 @@ that exhausts its budget is descheduled, not warned. Because a turn's output
 is unknown until it completes, the journaled total may overshoot the budget by
 at most the final turn's actual usage.
 
+## Claim scope (SPEC v9, M9-0)
+
+Claims cover observations the run did **not** author: `fetch_url` bodies and
+external `read_file` content. `run_command` stdout is **excluded by
+design**: the process executed inside the sandbox under an admitted,
+capability-checked intent — its output is the product of granted authority,
+not an external observation. The execution itself is fully journaled
+(argv, exit code, output artifact references). If a future backend executes
+outside the sandbox, its outputs become claims.
+
 ## Language choice (recorded decision)
 
 Stdlib-only Python 3.9 for Milestone 0: the only toolchain on the machine, zero

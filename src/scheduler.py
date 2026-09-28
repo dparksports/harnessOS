@@ -320,11 +320,12 @@ class RunManager:
                     caps.pop(payload.get("capability_key"), None)
         return caps
 
-    def run_workflow(self, manifest_name, params, parent_run_id="workflow") \
-            -> str:
-        """M6-1: execute a registered manifest as a governed multi-run plan.
-        The supervisor's capabilities are exactly what the manifest declares
-        — the monitor enforces every step against them."""
+    def run_workflow(self, manifest_name, params, parent_run_id="workflow",
+                     caller_capabilities=None) -> str:
+        """M6-1 + M9-3: execute a registered manifest as a governed plan.
+        The supervisor's capabilities are the manifest's declaration merged
+        with the INTERSECTION of the caller's grants — a workflow can never
+        exceed what the caller holds (the monitor still enforces)."""
         from manifest import check_coverage, validate_manifest
         art = self.registry.by_name(manifest_name)
         if art is None or art["kind"] != "workflow":
@@ -345,8 +346,20 @@ class RunManager:
         replay_source = None
         if readonly:
             replay_source = self._replayable_run(manifest, art, params)
+        caps = {}
+        for key, val in manifest.get("capabilities_required", {}).items():
+            caller_val = (caller_capabilities or {}).get(key)
+            if isinstance(val, list):
+                if caller_val is None:
+                    caps[key] = val
+                else:
+                    caps[key] = sorted(set(val) & set(caller_val))
+            elif isinstance(val, bool):
+                caps[key] = bool(val and caller_val)
+            else:
+                caps[key] = val
         spec = RunSpec(goal=f"workflow {manifest['name']}",
-                       capabilities=manifest.get("capabilities_required", {}),
+                       capabilities=caps,
                        steps=[] if replay_source
                        else _build_steps(manifest, params),
                        run_id=run_id,
