@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "harnessos"
+version = "0.9.0"
+description = "An operating system for AI agents, built ledger-first"
+readme = "README.md"
+license = {text = "Apache-2.0"}
+requires-python = ">=3.9"
+dependencies = [
+    "requests==2.32.3",
+]
+
+[project.scripts]
+harnessos = "cli:main"
+
+[tool.setuptools]
+py-modules = [
+    "agent", "archspec", "backup", "bench", "chaos", "cli", "context",
+    "doctor", "effector", "learning", "ledger", "manifest", "memory",
+    "migrations", "model", "monitor", "profiler", "protocol", "registry",
+    "scheduler", "server", "tiering", "trainer", "turncache", "verifiers",
+]
+package-dir = {"" = "src"}
+
+[tool.setuptools.packages.find]
+where = ["src"]

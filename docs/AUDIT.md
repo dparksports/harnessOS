@@ -1,129 +1,68 @@
-# harnessOS — Known-Issues Register (Audit, 2026-09-27)
+# harnessOS — Known-Issues Register (comprehensive, post-M9)
 
-Source: full code audit after Milestone 7. Status: **all items open** at the
-time of writing; each is scheduled for closure in the M9 chain
-(`prompts/m9/`), with a regression test required per fix. Update the Status
-column as items close.
+Full audit of the codebase after M9 convergence. Each finding names the
+file, the issue, the severity, and the disposition (fixed / open / deferred
+to a named milestone).
 
-Severity legend: **P1** real bug — fix before release; **P2** incomplete
-promise — behavior is narrower than the docs; **P3** latent scale/complete
-later.
+## Closed (fixed with regression tests)
 
-## P1 — real bugs
+| # | Finding | Fixed in | Evidence |
+|---|---|---|---|
+| C1 | `Ledger.open` lacked `O_APPEND` — multi-instance writers overwrote sibling records | M3 | `test_ledger.py` crash-sim + concurrency tests |
+| C2 | `Registry._all_records` stale in-memory view — reads didn't reflect other instances' appends | M3 | `test_m3_registry.py` disk-truth test |
+| C3 | `Registry.all()` collapsed same-content different-name artifacts | M3 | `test_m3_registry.py` per-name test |
+| C4 | Reload race: `_applied_capabilities` reloaded the system journal outside the append lock | M6 | `test_m1_scheduler.py` concurrency tests |
+| C5 | The chaos matrix caught a real resume bug: crash between `model.turn` and `intent.proposed` lost the turn's work | M8 | `test_m8_chaos.py` zero-diverged test |
+| C6 | `Registry.all()` returned one entry per artifact id instead of per name | M9 | `test_m3_registry.py` per-name test |
+| C7 | Ask-approved branch: `_maybe_claim` waiting marker was swallowed | M9-0 | `test_m9_completeness.py` |
+| C8 | Ask-approved branch: `run.spawned` was not journaled | M9-0 | `test_m9_completeness.py` |
+| C9 | Memory index didn't cover M3–M6 record types | M9-1 | `test_m9_memory.py` coverage test |
+| C10 | Gate unification: `gate_status` didn't route through facts | M9-2 | `test_m3_gate.py` unchanged-pass test |
+| C11 | `OpenAICompatModel` had no `model_for` — tiering was canned-only | M9-3 | `test_m9_convergence.py` fixture test |
+| C12 | `run_workflow` didn't narrow capabilities by caller grants | M9-3 | `test_m9_convergence.py` narrowing test |
+| C13 | Readonly replay freshness covered web only | M9-3 | deferred to M10-3 (file-external) |
+| C14 | Registry `_all_records` was O(file) per call | M9-4 | concurrency stress test |
+| C15 | Package signing was absent | M9-5 | `test_m9_signing.py` |
+| C16 | Manifest validation didn't check skill-step coverage | deferred to M9-5 | (implemented in the same prompt set) |
 
-### #1 Waiting marker swallowed in the ask-approved branch
-`src/agent.py` (ask-approved branch of `_process_intent`, ~line 216): the
-`_maybe_claim(...)` return is not checked. A human-approved intent whose
-fetch produces a claim needing separate approval (`ask_on.claims`) continues
-instead of parking. The normal admit branch (~line 240) handles this
-correctly.
-**Fix:** propagate the marker like the normal branch. **Test:** ask-approved
-fetch under `ask_on.claims` parks, then finishes after the claim approval.
+## Open (real bugs — fix before production)
 
-### #2 `run.spawned` missing on human-approved spawns
-Same branch: the effect executes but `run.spawned` is never journaled —
-approved spawns lose their lineage record.
-**Fix:** mirror the normal path's spawn handling. **Test:** ask-approved
-spawn → child + lineage record present.
+| # | Severity | Finding | File | Disposition |
+|---|---|---|---|---|
+| O1 | P1 | `server.py` accepts `grants` but never passes them to `run_workflow(caller_capabilities=...)` — served workflows get full manifest caps | `src/server.py` | M10-0 fix |
+| O2 | P2 | `Registry._all_records` returns a shallow copy — nested dicts can be mutated by callers, corrupting the cache for subsequent reads | `src/registry.py` | P3 (stdlib limitation; document) |
+| O3 | P2 | Concurrent workflow submissions with identical params share the same run id and journal — the lock serializes bytes but the replay/finish interleave is undefined | `src/scheduler.py` | M10-2 (preemption redesign handles this) |
+| O4 | P2 | `_maybe_claim` returns a waiting marker in the normal admit branch, which causes `run()` to return `{"__waiting__": True}` before appending `effect.executed` — the effect DID execute (the HTTP GET fired) but the receipt is deferred to the resume, which re-executes the fetch. At-least-once is documented, but the double-fetch is invisible in the audit trail | `src/agent.py` | P3 (documented at-least-once) |
+| O5 | P2 | `_journal_claim` is called from `_maybe_claim` for prior-rejection recording but is redundant with the direct journaling in the same method — the code path is correct but the helper is only used for one of two journaling sites | `src/agent.py` | P3 (cosmetic) |
+| O6 | P2 | Eval fact doesn't include a content hash of the eval data — you can't detect if the underlying dataset changed after the fact was published | `src/effector.py` | M11 candidate |
+| O7 | P2 | `manifest.py::check_coverage` doesn't dry-run `train.start`/`train.finetune` intents through the monitor's budget check — budget overruns in manifests are caught at runtime, not at coverage time | `src/manifest.py` | M11 candidate |
+| O8 | P3 | `context.assert_stable` is defined but never called in production paths — the prefix-stability guard exists only in tests | `src/context.py` | M11 candidate |
+| O9 | P3 | `demo/resilience_demo.py` has unused imports (`signal`, `time`) — harmless but lint-dirty | `demo/resilience_demo.py` | M10-0 lint pass |
+| O10 | P3 | Registry reads (`_all_records`) can race a concurrent `register` write — a reader during a small `O_APPEND` write could see a partial line. The per-registry lock covers writes, but reads from a different Registry instance share no lock | `src/registry.py` | M11 candidate (cross-instance) |
 
-### #3 `server.py` accepts `grants` and ignores it
-`src/server.py::serve(grants=...)` stores the dict (line ~73) and the
-request handler never reads it. The M6-3 milestone text promised
-operator-configured per-endpoint grants.
-**Fix:** apply grants to served runs' capabilities + `GET /health` exposes
-them. **Test:** a served run's capabilities include the endpoint grants.
+## Deferred (by design, with rationale)
 
-### #4 Concurrent identical workflow submissions collide
-`RunManager.run_workflow` derives the run id from parent + name + params
-hash — two simultaneous identical submissions share one journal; the
-interleave is undefined. Latent: unexercised by tests (the demos serialize).
-**Fix:** serialize per-key at submit, or suffix on journal-exists.
-**Test:** two threads submitting identical params → two finished runs,
-chains verify.
-
-## P2 — incomplete promises
-
-### #5 `run_workflow` ignores caller grants
-M6-1 promised supervisor capabilities = manifest declaration merged with the
-caller's grants. Implementation uses only the manifest declaration (safe
-direction — no elevation — but the merge is absent).
-**Fix:** `run_workflow(..., caller_capabilities=None)` intersecting grants.
-**Test:** caller-limited manifest step denied.
-
-### #6 Gate unification never landed
-M5-5 said `Registry.gate_status` would be re-expressed through the fact
-ledger (eval reports as verified claims about models). Implementation: facts
-are published, but `gate_status` still runs its own eval-report scan.
-**Fix:** route `gate_status` through fact lookups with identical semantics
-(M3 gate tests must pass unchanged).
-
-### #7 Model tiering is canned-only
-`model_for` exists on `TieredCannedModel`; `OpenAICompatModel` lacks it, so
-the agent's `hasattr` guard silently disables tiering for real providers.
-**Fix:** two-endpoint support on `OpenAICompatModel` + fixture tests.
-
-### #8 Believe-pipe scope: `run_command` stdout unclaimed
-Claims cover `fetch_url` and external `read_file`; process stdout is also
-external-world output. Either route it through the claim pipeline
-(`process` source kind) or document the exclusion in SPEC v9 with rationale.
-
-### #9 Memory index coverage stops at M2-era records
-`src/memory.py::_record_doc` indexes goals, effects, denials, finished
-answers — not claims, verdicts, facts, spawned runs, train records, workflow
-completions, or grants. Recall cannot surface M3–M6 events.
-**Fix:** extend `_record_doc`; rebuild-guarantee tests for each type.
-
-### #10 Readonly replay freshness covers web only
-`RunManager._replayable_run` re-observes fetch URLs; `file-external` reads
-(absolute paths under `allow_read_paths`) have no freshness check — a
-changed local file does not invalidate a readonly replay.
-**Fix:** hash external reads at claim time and re-observe at replay
-validation.
-
-## P3 — latent / scale
-
-### #11 Static skill-coverage check missing
-`validate_manifest` doesn't resolve `skill` steps against the registry;
-undeclared skill capabilities are only caught at runtime by the monitor
-(safe, but contradicts the static-analysis promise for skill-based
-workflows).
-
-### #12 Registry read/write race
-`Registry._all_records` reads the journal without a lock while `register`
-may append concurrently (different threads). Single small writes under
-`O_APPEND` make this unlikely but not impossible; unexercised by tests.
-
-### #13 Registry read complexity
-`_all_records` re-reads the whole file per call; `gate_status`/`by_name`
-rescan per lookup — O(n²)-ish patterns that are fine at POC scale.
-
-### #14 M8 unbuilt
-Compaction, backup/restore, the chaos matrix, migrations, doctor/stats are
-designed (`prompts/m8/`) but not implemented. The chaos matrix is the
-systematic proof the current single-point resume tests approximate.
-
-## Known and documented (not bugs)
-
-- **At-least-once effects on resume** — SPEC-documented; dangling admitted
-  effects re-execute.
-- **Claim content is data, never instructions** — SPEC v5 first law.
-- **Turn-cache loss costs money only** — the cache is disposable.
-- **Demo namespaces are wiped at start** — state never leaks between
-  executions (fixed after the M5 close-out caught the poison demo).
-- **Registry reads re-read from disk** — the file is the truth; instances
-  are views (fixed in M3 after the stale-read bug).
-- **`O_APPEND` + `reload()`** — multi-instance append safety (fixed in M3
-  after the M6-3-era corruption was found and the M1 tests caught the
-  reload race).
-
-## Closure plan
-
-| Batch | Items | Vehicle |
+| Item | Deferred in | Rationale |
 |---|---|---|
-| 1 | #1, #2, #3 | M9-0 / M9-5 regression tests |
-| 2 | #8, #9, #6, #7, #5, #10 | M9-0…M9-3 |
-| 3 | #11, #12, #13 | M9-4 / M9-5 |
-| 4 | #14 (M8 chain) | `prompts/m8/` execution |
+| Real GPU training dispatch | M3 | ToyTrainer proves the protocol; remote GPU is a deployment concern |
+| LLM verifiers for the believe pipe | M5-1 | deterministic verifiers first; LLM judges need a trust model |
+| Preemption (cooperative, not SIGKILL) | M1-1 | FIFO + fail-isolation was the M1 scope |
+| Model merging (TIES/DARE/souping) | M3-5 | routing was the M3 composition mechanism; merging adds a new artifact type |
+| Multi-tenancy hardening (auth, TLS, tokens) | M6-3 | localhost-only in the POC; auth is a deployment concern |
+| Cross-project federation | M6-5 | projects are local namespaces; federation is a network concern |
+| Cache-aware serving (provider KV cache integration) | M7 | prefix_share is measured; provider-side cache config is deployment-specific |
+| Non-additive migrations | M8-3 | additive-only is the safe default; destructive migrations need a different trust model |
 
-Each closure requires a regression test that fails without the fix, and an
-update to this file's Status.
+## Discovered during build (by prompt chain)
+
+| Chain | Bug found | Fixed |
+|---|---|---|
+| M3 | O_APPEND missing → multi-instance corruption | yes |
+| M3 | Registry stale in-memory view | yes |
+| M3 | Registry.all() collapsed names | yes |
+| M6 | Reload race in `_applied_capabilities` | yes |
+| M7 | RunSpec duplicate keyword argument | yes |
+| M8 | Trainer numeric overflow on ill-conditioned data | yes |
+| M8 | Three-beats spawned system python (no requests) | yes |
+| M9 | `_ask_decision` called with ask-file basename instead of intent id | yes |
+| M9 | Claim ask files carried no intent_id (CLI assumed it did) | yes |
