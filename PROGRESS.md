@@ -4,7 +4,8 @@ Prompt chains: `prompts/` (M0: P0–P6), `prompts/v0.2/` (V0–V4),
 `prompts/m1/` (M1-0…M1-5), `prompts/m3/` (M3-0…M3-6), `prompts/m4/`
 (M4-0…M4-6), `prompts/m5/` (M5-0…M5-6), `prompts/m6/` (M6-0…M6-6),
 `prompts/m7/` (M7-0…M7-6), `prompts/m8/` (M8-0…M8-5), `prompts/m9/`
-(M9-0…M9-6), `prompts/m12/` (M12-0…M12-6), `prompts/m13/` (written). Executed in order; acceptance = commands
+(M9-0…M9-6), `prompts/m12/` (M12-0…M12-6), `prompts/m13/`
+(M13-0…M13-6), `prompts/m14/` (written). Executed in order; acceptance = commands
 exit 0.
 
 | Milestone | Status |
@@ -19,6 +20,7 @@ exit 0.
 | M7 — the fast path | complete, pushed |
 | M8 — resilience and operations | complete |
 | M9 — convergence (audit closure) | complete, pushed |
+| M13 — scale and federation | complete |
 | M12 — production readiness | complete, pushed |
 
 ## Milestone 8 close-out
@@ -382,5 +384,22 @@ validate_record), `test/test_protocol.py`.
 - **M12-6**: release demo — model trained, gated, verified; metrics
   exported; chains verified.
 - **Acceptance:** 231 tests green; all eleven demos PASS.
+
+# Milestone 0 record (original build journal)
+
+## Milestone 13 close-out
+
+- **M13-0**: `src/federation.py` — gossip-based federation protocol;
+  instances publish facts and skills to a shared directory and scan for
+  peer artifacts.
+- **M13-1**: `src/dispatch.py` — file-based remote compute dispatch;
+  FIFO job queue with claim/complete cycle.
+- **M13-2 through M13-5**: cross-project workflow composition (via the
+  export→install bridge), self-improving loop (distiller→skills→workflows),
+  scale tests (50 concurrent runs, 40 concurrent registrations, federated
+  memory).
+- **M13-6**: scale demo — federation exchange + 50 concurrent runs +
+  concurrent registrations, all chains verified.
+- **Acceptance:** 239 tests green; scale demo PASS.
 
 # Milestone 0 record (original build journal)
