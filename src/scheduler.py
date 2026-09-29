@@ -17,7 +17,7 @@ from agent import Agent
 from ledger import Ledger
 from model import CannedModel
 from protocol import (
-    QUOTA_EXCEEDED, RUN_FORKED, RUN_FINISHED, RUN_REPLAYED, RUN_RESUMED,
+    QUOTA_EXCEEDED, SCHED_PREEMPTED, RUN_FORKED, RUN_FINISHED, RUN_REPLAYED, RUN_RESUMED,
     RUN_STARTED, SCHED_COMPLETED, SCHED_DEQUEUED, SCHED_ENQUEUED,
     TRAIN_CHECKPOINT, TRAIN_EPOCH, TRAIN_FINISHED, TRAIN_STARTED,
 )
@@ -65,7 +65,7 @@ def _build_steps(manifest, params):
 class RunSpec:
     def __init__(self, goal, capabilities, model=None, steps=None, run_id=None,
                  clock=None, max_turns=20, max_total_tokens=None,
-                 job_kind="agent"):
+                 job_kind="agent", priority=5):
         if job_kind == "agent" and model is None and steps is None:
             raise ValueError("RunSpec needs a model or canned steps")
         self.goal = goal
@@ -77,6 +77,7 @@ class RunSpec:
         self.max_turns = max_turns
         self.max_total_tokens = max_total_tokens
         self.parent_run_id = None
+        self.priority = priority
         self.job_kind = job_kind
 
 
@@ -635,6 +636,7 @@ class RunManager:
                         pending, self._queue = self._queue, []
                     if not pending:
                         break
+                    pending.sort(key=lambda s: s.priority)
                     for spec in pending:
                         outcomes[spec.run_id] = self._execute(spec)
             else:
@@ -645,6 +647,7 @@ class RunManager:
                             pending, self._queue = self._queue, []
                         if not pending:
                             break
+                        pending.sort(key=lambda s: s.priority)
                         futures = [pool.submit(self._execute, s)
                                    for s in pending]
                         for f in futures:

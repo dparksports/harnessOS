@@ -38,3 +38,34 @@ class ToyTrainer:
         # back to the original feature scale: y = (w/s)·(x-mu) + b
         return {"w": w / scale, "b": b - w * mu / scale,
                 "epoch": epochs - 1, "final_loss": final_loss}
+
+
+class NumPyTrainer:
+    """M10-3: vectorized linear regression using NumPy. Same contract as
+    ToyTrainer — same weights within float tolerance on the same data."""
+
+    def __init__(self):
+        import numpy as np
+        self.np = np
+
+    def train(self, rows, epochs, lr, init=None, on_epoch=None,
+              on_checkpoint=None, checkpoint_every=None) -> dict:
+        np = self.np
+        state = init or {"w": 0.0, "b": 0.0, "epoch": -1}
+        w, b = float(state["w"]), float(state["b"])
+        start = int(state.get("epoch", -1)) + 1
+        xs = np.array([float(r["x"][0]) for r in rows])
+        ys = np.array([float(r["y"]) for r in rows])
+        for epoch in range(start, epochs):
+            errs = w * xs + b - ys
+            loss = float(np.mean(errs ** 2))
+            dw = float(np.mean(2 * errs * xs))
+            db = float(np.mean(2 * errs))
+            w -= lr * dw
+            b -= lr * db
+            if on_epoch:
+                on_epoch(epoch, loss)
+            if on_checkpoint and checkpoint_every and                     (epoch + 1) % checkpoint_every == 0:
+                on_checkpoint(epoch, {"w": w, "b": b, "epoch": epoch})
+        final_loss = float(np.mean((w * xs + b - ys) ** 2))
+        return {"w": w, "b": b, "epoch": epochs - 1, "final_loss": final_loss}

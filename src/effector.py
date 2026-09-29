@@ -53,6 +53,8 @@ class Effector:
             return self._fork(intent)
         if kind == "package.install":
             return self._package_install(intent, run_id)
+        if kind == "model.merge":
+            return self._model_merge(intent, run_id)
         raise ValueError(f"effector cannot execute intent kind: {kind!r}")
 
     def _package_install(self, intent: dict, run_id) -> dict:
@@ -405,3 +407,35 @@ class Effector:
         with open(os.path.join(self.workspace, ref), "w") as f:
             f.write(content)
         return ref
+
+
+    def _model_merge(self, intent: dict, run_id) -> dict:
+        """M10-4: weighted linear soup of verified adapters."""
+        if self.run_manager is None:
+            return {"kind": "model_merge", "error": "no run manager"}
+        registry = self.run_manager.registry
+        adapters = []
+        for name in intent.get("adapter_names", []):
+            art = registry.by_name(name)
+            if art is None or art["kind"] not in ("model", "adapter"):
+                return {"kind": "model_merge",
+                        "error": f"unknown model {name!r}"}
+            adapters.append(art)
+        n = len(adapters)
+        weights = [float(w) for w in intent.get("weights", [1.0 / n] * n)]
+        total = sum(weights)
+        merged_w = sum(a["content"]["weights"]["w"] * w / total
+                       for a, w in zip(adapters, weights))
+        merged_b = sum(a["content"]["weights"]["b"] * w / total
+                       for a, w in zip(adapters, weights))
+        parents = [a["artifact_id"] for a in adapters]
+        registered = registry.register(
+            "model", intent["merged_name"],
+            {"weights": {"w": merged_w, "b": merged_b},
+             "spec": intent.get("spec", {}), "dataset_name": "merged"},
+            created_by=run_id or "unknown", parents=parents,
+            gate={"suite_name": intent["suite_name"]}
+            if intent.get("suite_name") else None)
+        return {"kind": "model_merge",
+                "merged_name": intent["merged_name"],
+                "artifact_id": registered["artifact_id"]}

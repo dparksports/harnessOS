@@ -54,6 +54,7 @@ GRANT_REVOKED = "grant.revoked"
 # Fast-path record types (M7)
 RUN_REPLAYED = "run.replayed"
 QUOTA_EXCEEDED = "quota.exceeded"
+SCHED_PREEMPTED = "sched.preempted"
 
 # Operations record types (M8)
 JOURNAL_SNAPSHOT = "journal.snapshot"
@@ -68,7 +69,7 @@ RECORD_TYPES = frozenset({
     TRAIN_FINISHED, RUN_FORKED,
     CLAIM_OBSERVED, CLAIM_VERDICT, INTENT_ASKED, RUN_WAITING, DECISION_HUMAN,
     GRANT_GRANTED, GRANT_REVOKED, RUN_REPLAYED, QUOTA_EXCEEDED,
-    JOURNAL_SNAPSHOT, JOURNAL_MIGRATED,
+    JOURNAL_SNAPSHOT, JOURNAL_MIGRATED, SCHED_PREEMPTED,
 })
 
 
@@ -84,7 +85,7 @@ INTENT_KINDS = frozenset({
     "write_file", "read_file", "list_dir", "run_command", "fetch_url",
     "spawn_run", "train.start", "train.finetune", "eval.run", "model.infer",
     "model.route", "memory.recall", "skill.run", "run.fork",
-    "package.install",
+    "package.install", "model.merge",
 })
 
 
@@ -154,6 +155,13 @@ def validate_intent(intent) -> None:
     if kind == "package.install" and not isinstance(intent.get("package"),
                                                     dict):
         raise ValueError("package.install requires a package object")
+    if kind == "model.merge":
+        for field in ("base_name", "merged_name", "suite_name"):
+            if not isinstance(intent.get(field), str) or not intent.get(field):
+                raise ValueError(f"model.merge requires {field}")
+        adapters = intent.get("adapter_names")
+        if not isinstance(adapters, list) or len(adapters) < 2:
+            raise ValueError("model.merge requires >= 2 adapter_names")
 
 
 ENVELOPE_FIELDS = frozenset({"v", "seq", "ts", "type", "payload", "prev", "hash"})

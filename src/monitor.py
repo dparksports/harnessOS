@@ -199,6 +199,15 @@ def _decide_raw(intent: dict, capabilities: dict) -> dict:
                           f"model access {access}")
         return _deny("model quarantined")
 
+    if kind == "model.merge":
+        access = (caps.get("model_access") or {})
+        for name in intent.get("adapter_names", []):
+            if access.get(name) not in ("verified", "creator"):
+                return _deny(f"adapter {name!r} is not accessible")
+        if not caps.get("allow_train"):
+            return _deny("training not granted")
+        return _admit("merge", "all adapters accessible and verified")
+
     if kind == "model.route":
         if intent.get("router_name") not in (caps.get("allow_routers") or []):
             return _deny(f"router {intent.get('router_name')!r} "
