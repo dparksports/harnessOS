@@ -148,10 +148,8 @@ class Registry:
                 "lineage": payload["lineage"], "gate": payload["gate"]}
 
     def gate_status(self, name: str) -> str:
-        """M9-2 unification: 'verified' iff a model-gate FACT exists for this
-        artifact id + suite with passed=true, and no later gate fact for the
-        same pair has passed=false. Facts are published by eval runs; the
-        latest fact per (model, suite) pair is authoritative."""
+        """'verified' iff the artifact declares a gate and its latest matching
+        eval report passed; anything else is 'quarantined' (or 'unknown')."""
         art = self.by_name(name)
         if art is None:
             return "unknown"
@@ -166,9 +164,8 @@ class Registry:
             if payload.get("kind") != "fact":
                 continue
             content = self._read_content(payload["artifact_id"])
-            if content.get("claim_kind") != "model-gate":
-                continue
-            if content.get("model_id") == model_id \
+            if content.get("claim_kind") == "model-gate" \
+                    and content.get("model_id") == model_id \
                     and content.get("suite_name") == suite_name:
                 latest = content
         if latest is not None and latest.get("passed"):

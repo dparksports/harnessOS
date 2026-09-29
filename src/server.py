@@ -15,11 +15,12 @@ from scheduler import RunManager
 MAX_BODY = 64 * 1024
 
 
-def serve(manifest_name, runs_dir, port, grants=None):
+def serve(manifest_name, runs_dir, port, grants=None, auth_token=None):
     """Serve a registered workflow. Blocking; returns the server (for tests:
     run in a thread and call shutdown())."""
     manager = RunManager(runs_dir, max_workers=2)
     lock = threading.Lock()
+    token = auth_token
 
     class _Handler(BaseHTTPRequestHandler):
         def _json(self, payload, status=200):
@@ -30,7 +31,17 @@ def serve(manifest_name, runs_dir, port, grants=None):
             self.end_headers()
             self.wfile.write(body)
 
+        def do_GET(self):
+            if self.path == "/health":
+                self._json({"status": "ok", "manifest": manifest_name,
+                            "grants": sorted((grants or {}).keys())})
+                return
+            self._json({"error": "not found"}, 404)
+
         def do_POST(self):
+            if token and self.headers.get("Authorization", "") != \
+                    f"Bearer {token}":
+                return self._json({"error": "unauthorized"}, 401)
             if self.path != "/run":
                 return self._json({"error": "not found"}, 404)
             length = int(self.headers.get("Content-Length", 0))

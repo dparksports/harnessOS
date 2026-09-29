@@ -6,6 +6,7 @@ calling execute(). The effector never reads capabilities and never decides;
 touch), not policy evaluation.
 """
 
+import json
 import os
 import subprocess
 import urllib.request
@@ -187,10 +188,13 @@ class Effector:
                 "max_error": max_err,
                 "threshold": check["max_error"],
                 "passed": max_err <= check["max_error"]})
+        import hashlib as _hl
         report = {"model_id": model["artifact_id"],
                   "suite_name": intent["suite_name"],
                   "results": results,
                   "passed": all(r["passed"] for r in results)}
+        report["content_sha256"] = "sha256:" + _hl.sha256(
+            json.dumps(report, sort_keys=True).encode("utf-8")).hexdigest()
         registered = registry.register(
             "eval_report",
             f"{intent['model_name']}.{intent['suite_name']}.report",

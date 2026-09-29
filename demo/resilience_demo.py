@@ -17,10 +17,8 @@ Run: .venv/bin/python demo/resilience_demo.py
 import json
 import os
 import shutil
-import signal
 import subprocess
 import sys
-import time
 from datetime import datetime, timezone
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
