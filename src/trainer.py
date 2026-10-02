@@ -42,7 +42,12 @@ class ToyTrainer:
 
 class NumPyTrainer:
     """M10-3: vectorized linear regression using NumPy. Same contract as
-    ToyTrainer — same weights within float tolerance on the same data."""
+    ToyTrainer — same weights within float tolerance on the same data.
+    M22-2: also identical INTERNALS — features are centered and scaled
+    before gradient descent (the M8 stabilization), because naive
+    full-batch GD on raw features diverges on ill-conditioned inputs.
+    Checkpoints and init weights are in the normalized space; the returned
+    w, b are converted back to the original feature scale."""
 
     def __init__(self):
         import numpy as np
@@ -56,16 +61,22 @@ class NumPyTrainer:
         start = int(state.get("epoch", -1)) + 1
         xs = np.array([float(r["x"][0]) for r in rows])
         ys = np.array([float(r["y"]) for r in rows])
+        mu = float(xs.mean())
+        scale = max(1e-9, float(np.abs(xs - mu).max()))
+        xsn = (xs - mu) / scale
         for epoch in range(start, epochs):
-            errs = w * xs + b - ys
+            errs = w * xsn + b - ys
             loss = float(np.mean(errs ** 2))
-            dw = float(np.mean(2 * errs * xs))
+            dw = float(np.mean(2 * errs * xsn))
             db = float(np.mean(2 * errs))
             w -= lr * dw
             b -= lr * db
             if on_epoch:
                 on_epoch(epoch, loss)
-            if on_checkpoint and checkpoint_every and                     (epoch + 1) % checkpoint_every == 0:
+            if on_checkpoint and checkpoint_every \
+                    and (epoch + 1) % checkpoint_every == 0:
                 on_checkpoint(epoch, {"w": w, "b": b, "epoch": epoch})
-        final_loss = float(np.mean((w * xs + b - ys) ** 2))
-        return {"w": w, "b": b, "epoch": epochs - 1, "final_loss": final_loss}
+        final_loss = float(np.mean((w * xsn + b - ys) ** 2))
+        # back to the original feature scale: y = (w/s)·(x-mu) + b
+        return {"w": w / scale, "b": b - w * mu / scale,
+                "epoch": epochs - 1, "final_loss": final_loss}

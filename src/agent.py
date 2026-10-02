@@ -534,8 +534,11 @@ class Agent:
         estimate. Keys are never secrets — config lives outside the journal."""
         reported = getattr(self.model, "last_usage", None)
         if reported and reported.get("input_tokens") is not None:
-            return {"input_tokens": int(reported["input_tokens"]),
-                    "output_tokens": int(reported.get("output_tokens") or 0)}
+            usage = {"input_tokens": int(reported["input_tokens"]),
+                     "output_tokens": int(reported.get("output_tokens") or 0)}
+            if reported.get("cost_usd") is not None:
+                usage["cost_usd"] = reported["cost_usd"]
+            return usage
         return {"input_tokens": estimate_tokens(context_text),
                 "output_tokens": estimate_tokens(
                     json.dumps(response, sort_keys=True))}

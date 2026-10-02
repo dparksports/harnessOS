@@ -127,3 +127,16 @@ lives, and how to see it working. The grand integration
 | Every subsystem asserted in sequence | `test/test_m20_grand.py` |
 | Every optimization measured | `demo/perf_profile.py` |
 | Every boundary probed from the outside | `demo/security_audit.py` |
+
+## Living models (M22)
+
+| Capability | Module | Journal evidence |
+|---|---|---|
+| OpenAI-compatible provider with bounded transient retries | `model.py` | — |
+| Provider error taxonomy (transient retried, fatal fails fast) | `model.py` | — |
+| Per-turn cost accounting (optional price sheet) | `model.py`, `agent.py` | `model.turn` usage `cost_usd` |
+| LLM judge modes: live / fixture / unconfigured, journaled | `verifiers.py` | `claim.verdict` details |
+| NumPy trainer with the M8 stabilization + convergence harness | `trainer.py` | — |
+| Model merging through the real gate pipeline | `effector.py` | merged model gate status |
+| Env-only credentials; secret-shaped strings redacted on write | `model.py`, `protocol.py`, `ledger.py` | `[REDACTED]` payloads |
+| Dual-mode live demo (real provider vs fixture) | `demo/living_demo.py` | — |

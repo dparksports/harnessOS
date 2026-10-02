@@ -12,6 +12,7 @@ import threading
 from datetime import datetime, timezone
 
 from protocol import (GENESIS_PREV, JOURNAL_SNAPSHOT, PROTOCOL_VERSION,
+                      redact,
                       record_hash, validate_record)
 
 
@@ -103,6 +104,9 @@ class Ledger:
         with self._lock:
             if self.fd is None:
                 raise ValueError("ledger is not open")
+            # M22-4: secret-shaped strings are redacted on write, so the
+            # journal — the system of record — can never hold a credential
+            payload = redact(payload)
             record = {
                 "v": PROTOCOL_VERSION,
                 "seq": len(self.records),

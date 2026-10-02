@@ -86,8 +86,11 @@ class TestModelSeam(unittest.TestCase):
         records = load(self.tmp.name)
         self.assertTrue(any(r["type"] == RUN_FINISHED for r in records))
         turns = [r for r in records if r["type"] == MODEL_TURN]
+        # M22-0: cost_usd is journaled with provider-reported usage
+        # (0.0 without a price sheet)
         self.assertEqual(turns[0]["payload"]["usage"],
-                         {"input_tokens": 42, "output_tokens": 7})
+                         {"input_tokens": 42, "output_tokens": 7,
+                          "cost_usd": 0.0})
         verify_chain(records)
 
     def test_repair_retry_recovers_from_invalid_output(self):

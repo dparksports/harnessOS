@@ -226,3 +226,35 @@ def validate_record(record) -> None:
         raise ValueError("prev must be 64 hex chars")
     if not _is_hex64(record["hash"]):
         raise ValueError("hash must be 64 hex chars")
+
+
+# --- M22-4: secrets discipline ------------------------------------------
+# Secret-shaped strings never enter the journal: Ledger.append redacts
+# payloads on write. The heuristic is deliberately conservative — it
+# matches bearer/API-key shapes and well-known secret FIELD names, not
+# arbitrary long strings.
+
+_SECRET_VALUE_PATTERN = r"(sk-[A-Za-z0-9_-]{12,}|Bearer\s+[A-Za-z0-9._\-]{12,})"
+REDACTED = "[REDACTED]"
+SECRET_FIELD_NAMES = {"api_key", "api-key", "authorization", "token",
+                      "secret", "password", "bearer"}
+
+
+def redact(obj):
+    """Deep-copy obj with secret-shaped values replaced by [REDACTED].
+    Structurally innocent values pass through unchanged."""
+    import re
+    if isinstance(obj, dict):
+        out = {}
+        for k, v in obj.items():
+            if isinstance(k, str) and k.lower() in SECRET_FIELD_NAMES \
+                    and isinstance(v, str):
+                out[k] = REDACTED
+            else:
+                out[k] = redact(v)
+        return out
+    if isinstance(obj, list):
+        return [redact(v) for v in obj]
+    if isinstance(obj, str):
+        return re.sub(_SECRET_VALUE_PATTERN, REDACTED, obj)
+    return obj

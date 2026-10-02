@@ -471,3 +471,44 @@ validate_record), `test/test_protocol.py`.
   `prompts/m22/`.
 - **Acceptance:** 270 tests green; all demos PASS; zero open audit
   items.
+
+## Milestone 22 close-out — the living models (v2.2.0)
+
+- **M22-0**: `OpenAICompatModel` hardened — bounded transient retries
+  with exponential backoff (connection errors, 408/429/5xx), a fatal
+  error class for auth/bad-request (no retry), malformed-payload
+  classification, and per-turn cost accounting (`cost_usd` journaled in
+  the model.turn payload via an optional price sheet). Fixture-server
+  tests cover retry-until-success, bounded exhaustion, fail-fast, and
+  cost flow into the journal.
+- **M22-1**: the LLM judge now has three explicit modes, journaled in
+  the verdict details: `live` (HARNESSOS_LLM_VERIFIER_BASE_URL set,
+  fail-closed with transient retries), `fixture`
+  (HARNESSOS_LLM_VERIFIER_FIXTURE file), `unconfigured` (no-op pass).
+  Downgrade-only semantics unchanged.
+- **M22-2**: the convergence harness caught a real find — NumPyTrainer
+  was naive full-batch GD on RAW features and diverged (NaN) on
+  ill-conditioned and noisy datasets where ToyTrainer converged. It now
+  shares ToyTrainer's internal centering/scaling (the M8 stabilization)
+  and its checkpoint/init semantics; the harness asserts both backends
+  converge and agree on well-conditioned, ill-conditioned, and noisy
+  data, plus identical resume-from-checkpoint.
+- **M22-3**: model merging exercised through the real pipeline — two
+  bases trained and gate-verified (no fixture facts), merged via
+  model.merge (the soup of y=2x+1 and y=4x+3 is y=3x+2), the merged
+  artifact gated by its own eval suite and used by inference; parents
+  byte-identical after the merge; merged-without-eval is born
+  quarantined; a failing gate quarantines the merge.
+- **M22-4**: secrets discipline — credentials come from the environment
+  only (`OpenAICompatModel.from_env`), and the journal redacts
+  secret-shaped strings on write (sk- keys, bearer tokens, secret field
+  names), kernel-wide in Ledger.append; the chain hashes the redacted
+  payload, so the system of record stays self-consistent.
+- **M22-5**: `demo/living_demo.py` — one scenario, two modes: LIVE
+  against a real provider when env is configured, SIMULATED against a
+  local fixture otherwise; provider turn with cost, judged verdict with
+  mode, gated training, and a full agent run with the provider model
+  behind the kernel.
+- **M22-6**: 290 tests green; all 23 demos PASS; release v2.2.0 tagged.
+  M23 prompt chain (the always-on OS) written to `prompts/m23/`.
+- **Acceptance:** 290 tests green; all demos PASS.
