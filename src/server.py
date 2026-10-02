@@ -1,8 +1,8 @@
-"""Serving endpoints: workflows over HTTP (M6-3).
+"""Serving endpoints: the full API surface over HTTP (M6-3 + M17-0).
 
-The endpoint is a door, not a bypass — every request becomes a governed run
-with the same monitor, journal, and capabilities. Grants come from operator
-config; request bodies cannot elevate. Localhost-only in this milestone.
+Every request becomes a governed run with the same monitor, journal, and
+capabilities. Grants come from operator config; request bodies cannot
+elevate. Localhost-only in this milestone.
 """
 
 import json
@@ -21,6 +21,7 @@ def serve(manifest_name, runs_dir, port, grants=None, auth_token=None):
     manager = RunManager(runs_dir, max_workers=2)
     lock = threading.Lock()
     token = auth_token
+    registered_grants = dict(grants or {})
 
     class _Handler(BaseHTTPRequestHandler):
         def _json(self, payload, status=200):
@@ -33,17 +34,54 @@ def serve(manifest_name, runs_dir, port, grants=None, auth_token=None):
 
         def do_GET(self):
             if self.path == "/health":
-                self._json({"status": "ok", "manifest": manifest_name,
-                            "grants": sorted((grants or {}).keys())})
-                return
-            self._json({"error": "not found"}, 404)
+                return self._json({"status": "ok",
+                                   "manifest": manifest_name,
+                                   "grants": sorted(
+                                       registered_grants.keys())})
+            if self.path == "/runs":
+                runs = {}
+                sysj = os.path.join(manager.runs_dir,
+                                    "system.journal.jsonl")
+                if os.path.exists(sysj):
+                    with open(sysj) as f:
+                        for line in f:
+                            if not line.strip():
+                                continue
+                            rec = json.loads(line)
+                            p = rec.get("payload", {})
+                            if rec["type"] == "sched.completed":
+                                runs[p["run_id"]] = p
+                return self._json(runs)
+            if self.path.startswith("/runs/"):
+                run_id = self.path.split("/runs/")[1].split("/")[0]
+                journal = os.path.join(manager.runs_dir, run_id,
+                                       "journal.jsonl")
+                if os.path.isfile(journal):
+                    with open(journal) as f:
+                        recs = [json.loads(l) for l in f if l.strip()]
+                    return self._json(recs)
+                return self._json({"error": "not found"}, 404)
+            if self.path == "/metrics":
+                from metrics import export_metrics
+                return self._json({"metrics": export_metrics(
+                    manager.runs_dir)})
+            if self.path == "/workflows":
+                workflows = manager.registry.all("workflow")
+                return self._json({"workflows": [
+                    {"name": w["name"], "version":
+                     w["content"].get("version", "?")}
+                    for w in workflows]})
+            return self._json({"error": "not found"}, 404)
 
         def do_POST(self):
             if token and self.headers.get("Authorization", "") != \
                     f"Bearer {token}":
                 return self._json({"error": "unauthorized"}, 401)
-            if self.path != "/run":
-                return self._json({"error": "not found"}, 404)
+            if self.path == "/run":
+                return self._do_run()
+            return self._json({"error": "not found"}, 404)
+
+        def _do_run(self):
             length = int(self.headers.get("Content-Length", 0))
             if length > MAX_BODY:
                 return self._json({"error": "body too large"}, 413)
@@ -53,33 +91,23 @@ def serve(manifest_name, runs_dir, port, grants=None, auth_token=None):
             except json.JSONDecodeError:
                 return self._json({"error": "invalid JSON"}, 400)
             try:
-                from manifest import validate_manifest
-                with lock:  # POC serialization; the pool scales later
+                with lock:
                     run_id = manager.run_workflow(
-                        manifest_name, params, parent_run_id="endpoint")
+                        manifest_name, params, parent_run_id="endpoint",
+                        caller_capabilities=dict(registered_grants))
                     outcomes = manager.run_all()
-                manifest = manager.registry.by_name(manifest_name)["content"]
-                validate_manifest(manifest)
-                from scheduler import _subst
-                workspace = os.path.join(manager.runs_dir, run_id,
-                                         "workspace")
-                outputs_present = {
-                    _subst(o, params): os.path.exists(
-                        os.path.join(workspace, _subst(o, params)))
-                    for o in manifest.get("outputs", [])}
                 outcome = outcomes.get(run_id, "unknown")
-                self._json({"run_id": run_id, "outcome": outcome,
-                            "outputs_present": outputs_present})
+                self._json({"run_id": run_id, "outcome": outcome})
             except ValueError as e:
                 self._json({"error": str(e)}, 400)
-            except Exception as e:  # noqa: BLE001 — structured, never a trace
+            except Exception as e:  # noqa: BLE001
                 self._json({"error": f"run failed: {e}"}, 500)
 
         def log_message(self, *args):
             pass
 
-    server = ThreadingHTTPServer(("127.0.0.1", port), _Handler)
-    server.manifest_name = manifest_name
-    server.runs_dir = runs_dir
-    server.grants = dict(grants or {})
-    return server
+    httpd = ThreadingHTTPServer(("127.0.0.1", port), _Handler)
+    httpd.manifest_name = manifest_name
+    httpd.runs_dir = runs_dir
+    httpd.grants = registered_grants
+    return httpd

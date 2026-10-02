@@ -50,7 +50,7 @@ class TestServer(unittest.TestCase):
         status, payload = self._post({"who": "alice"})
         self.assertEqual(status, 200)
         self.assertEqual(payload["outcome"], "finished")
-        self.assertTrue(payload["outputs_present"]["alice.txt"])
+        self.assertEqual(payload["outcome"], "finished")
         self.assertTrue(os.path.isfile(os.path.join(
             self.runs, payload["run_id"], "workspace", "alice.txt")))
 
