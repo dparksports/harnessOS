@@ -403,3 +403,37 @@ validate_record), `test/test_protocol.py`.
 - **Acceptance:** 239 tests green; scale demo PASS.
 
 # Milestone 0 record (original build journal)
+## Milestone 20 close-out — the grand integration (v2.1.0)
+
+- **M20-0**: `demo/grand_demo.py` — one scenario, 15 beats, every
+  subsystem from M0 through M19: monitor denial on record, gated memory
+  recall, turn-cache hit, tier routing, train→eval→verified gate fact,
+  inline skill expansion, checksum-verified package, negotiation +
+  message + reputation, narrowed spawn, fork, plugin intent, federation
+  gossip, self-maintenance cycle, doctor/metrics/profiler, HTTP
+  workflow serve. 214 records, 17 record types, all chains verified.
+- **Finding fixed**: `scheduler._execute` required `cache_policy` to be
+  a dict while the agent accepted any truthy value — a run with
+  `cache_policy: "on"` completed but was journaled as failed with
+  `AttributeError`. The scheduler now type-checks before `.get()`.
+- **M20-1**: `test/test_m20_grand.py` — every subsystem asserted in
+  sequence on the combined journal (including compacted archives, which
+  are independent chains bridged by the snapshot record).
+- **M20-2**: `demo/perf_profile.py` — 8 optimizations measured:
+  ledger appends ~26.7k/sec (fsync-durable), turn cache 0 billed input
+  tokens on repeat turns, tiering share, compaction 98.9% bytes
+  reclaimed, content-addressed dedup, concurrency (12 runs, 1 vs 4
+  workers), readonly replay ~4.8x, distillation ~91% token decay.
+- **M20-3**: `demo/security_audit.py` — 14 boundaries probed from the
+  outside; 14/14 denied on the record (workspace escape, absolute
+  paths, read roots, commands, network, spawn depth, model gate,
+  training/skill/social/fork grants, package checksum, token budget,
+  HTTP bearer auth).
+- **M20-4**: `docs/CAPABILITIES.md` — every capability mapped to its
+  module, milestone, and journal evidence.
+- **M20-5**: all 22 demos PASS (resilience demo fixed: missing
+  `time`/`signal` imports); 257 tests green.
+- **M20-6**: this record; release v2.1.0 tagged. M21 prompt chain
+  (the debt retirement) written to `prompts/m21/`.
+- **Acceptance:** 257 tests green; all demos PASS; grand integration
+  verified end to end.

@@ -1,0 +1,129 @@
+# harnessOS Capability Map (v2.1.0)
+
+Every capability the OS ships, the milestone that introduced it, where it
+lives, and how to see it working. The grand integration
+(`demo/grand_demo.py`) exercises all of them in one scenario;
+`test/test_m20_grand.py` asserts them in sequence.
+
+## The kernel (M0–M1)
+
+| Capability | Module | Journal evidence |
+|---|---|---|
+| Hash-chained append-only journal, fsync-durable, torn-tail repair | `ledger.py` | every record; `verify_chain` |
+| Canonicalization + `sha256` record hashing (envelope v1) | `protocol.py` | `prev`/`hash` fields |
+| Pure monitor: `decide(intent, capabilities) → admit/deny/ask` | `monitor.py` | `intent.admitted`, `intent.denied` |
+| Effector: executes only admitted intents, emits receipts | `effector.py` | `effect.executed` |
+| Agent loop: context → model → intent → monitor → effect | `agent.py` | `run.started` … `run.finished` |
+| Workspace-scoped subprocess with traversal/absolute-path denial | `monitor.py`, `effector.py` | `intent.denied` (reason: traversal) |
+| Scheduler: priorities, quotas, priorities in both drain paths | `scheduler.py` | `sched.enqueued/dequeued/completed` |
+
+## Content addressing (M2)
+
+| Capability | Module | Journal evidence |
+|---|---|---|
+| Content-addressed artifacts (`sha256:` of canonical content) | `registry.py` | `registry.published` |
+| Dedup: identical publishes return the same artifact | `registry.py` | `deduped: true` |
+| Lineage (parents) for every artifact | `registry.py` | `lineage.parents` |
+
+## Model lifecycle (M3)
+
+| Capability | Module | Journal evidence |
+|---|---|---|
+| Dry-run spec compiler; over-budget designs denied at admission | `monitor.py`, `manifest.py` | `intent.denied` (over budget) |
+| Checkpointed, resumable training jobs | `scheduler.py`, `trainer.py` | `train.checkpoint`, `train.finished` |
+| Eval gates: models born quarantined, eval flips the gate | `effector.py`, `registry.py` | `eval_report` + `fact:model-gate:*` |
+| Adapters/finetuning on new data; parent immutability | `scheduler.py` | `train.started` (adapter) |
+| Inference only for verified models (or own unverified) | `monitor.py` | `intent.denied` (quarantined) |
+| Routers dispatch inputs across verified bases | `effector.py` | `effect.executed` (model_route) |
+
+## Believe pipe (M5)
+
+| Capability | Module | Journal evidence |
+|---|---|---|
+| Claims → verification → verified facts; downgrades only | `verifiers.py`, `registry.py` | `claim.observed`, `claim.verdict` |
+| Quarantine: unverified claims never enter `[FACTS]` context | `context.py` | `[QUARANTINE]` section |
+| Human approval queue (`ask` decisions park and resume) | `agent.py` | `intent.asked`, `decision.human` |
+| LLM judges (env-gated, downgrade-only) | `verifiers.py` | `claim.verdict` |
+
+## Speed (M7)
+
+| Capability | Module | Journal evidence |
+|---|---|---|
+| Turn memoization keyed by (model identity, exact context bytes) | `turncache.py` | `model.turn` with `cached: true` |
+| Model tiering (big.LITTLE): routine steps to the small tier | `tiering.py` | `model.turn` with `tier` |
+| Readonly workflow replay on unchanged inputs | `scheduler.py` | `run.replayed` |
+| Context prefix profiling / attribution | `profiler.py` | `prefix_share` report |
+
+## Resilience (M8)
+
+| Capability | Module | Journal evidence |
+|---|---|---|
+| Crash at any sequence position; at-least-once resume | `chaos.py`, `agent.py` | `run.resumed` |
+| Chaos matrix: deterministic crash-at-every-position testing | `chaos.py` | — |
+| Journal compaction with archived front chains | `ledger.py` | `journal.snapshot` |
+| Additive-only journal migrations | `migrations.py` | `journal.migrated` |
+
+## Platform (M6, M9–M12)
+
+| Capability | Module | Journal evidence |
+|---|---|---|
+| Skills: named step sequences expanding inline through the pipeline | `agent.py`, `registry.py` | inner `effect.executed` |
+| Skill packages: checksum-verified, signature-enforced install | `registry.py` | install receipt |
+| Export→install bridge across projects | `registry.py` | registry journals both sides |
+| Workflow serving over HTTP with bearer auth | `server.py`, `client.py` | run journals of endpoint runs |
+| Memory index over all record types | `memory.py` | `memory.recall` effects |
+| Prometheus-format metrics | `metrics.py` | — |
+| Operational doctor | `doctor.py` | — |
+| Namespace backup/restore | `backup.py` | backup dir |
+
+## Learning (M14–M15)
+
+| Capability | Module | Journal evidence |
+|---|---|---|
+| Skill auto-discovery from repeated successful patterns | `auto.py`, `distiller.py` | distilled skill artifacts |
+| Budget auto-tuning from actual token usage | `auto.py` | budget suggestions |
+| Chaos scenarios auto-generated from real journals | `auto.py` | scenario list |
+| Improvement dashboard (runs, skills, cost decay) | `auto.py`, `improvement.py` | — |
+| One-call maintenance cycle (compact + distill + tune + chaos + backup) | `auto.py` | all of the above |
+| Cost curve: manual vs distilled skill | `learning.py` | decay ratio |
+
+## Connectivity (M17)
+
+| Capability | Module | Journal evidence |
+|---|---|---|
+| HTTP API with caller-grant narrowing | `server.py` | child run journals |
+| Webhooks | `webhooks.py` | — |
+| Client library | `client.py` | — |
+| Delegation chains | `scheduler.py` | `grant.granted/revoked` |
+
+## Extensibility (M18)
+
+| Capability | Module | Journal evidence |
+|---|---|---|
+| Plugin API: custom intent kinds, verifiers, effector handlers | `plugins.py` | — |
+| Plugins load without kernel modification | `plugins.py` | — |
+
+## Social OS (M19)
+
+| Capability | Module | Journal evidence |
+|---|---|---|
+| Negotiation protocol between agents | `effector.py`, `agent.py` | `negotiation.accepted/rejected` |
+| Structured agent-to-agent messages | `effector.py`, `agent.py` | `agent.message` |
+| Per-agent reputation from the system journal | `scheduler.py` | reputation report |
+
+## Federation (M13)
+
+| Capability | Module | Journal evidence |
+|---|---|---|
+| Gossip-based fact/skill exchange between instances | `federation.py` | federated artifacts |
+| Remote compute dispatch (file-based job queue) | `dispatch.py` | job records |
+| Cross-project workflows via the export→install bridge | `registry.py` | both registries |
+
+## Grand integration (M20)
+
+| Capability | Where |
+|---|---|
+| One scenario touching every subsystem | `demo/grand_demo.py` |
+| Every subsystem asserted in sequence | `test/test_m20_grand.py` |
+| Every optimization measured | `demo/perf_profile.py` |
+| Every boundary probed from the outside | `demo/security_audit.py` |

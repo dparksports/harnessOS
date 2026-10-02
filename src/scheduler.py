@@ -481,8 +481,9 @@ class RunManager:
                             outcome = "failed"
                         elif spec.readonly:
                             self._record_workflow_cache(spec, spec.manifest)
-                    if (spec.capabilities.get("cache_policy") or {}).get(
-                            "persist") and \
+                    cache_policy = spec.capabilities.get("cache_policy")
+                    if isinstance(cache_policy, dict) and \
+                            cache_policy.get("persist") and \
                             getattr(agent, "turn_cache", None) is not None:
                         agent.turn_cache.publish(spec.run_id)
             except Exception as e:  # noqa: BLE001 — isolation is the point
