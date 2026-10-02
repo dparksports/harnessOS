@@ -55,9 +55,22 @@ class Agent:
                     "capabilities": self.capabilities,
                 })
             else:
+                # O4: at-least-once redelivery must be visible in the
+                # audit trail — name exactly what the resume re-processes
+                redelivers = []
+                if state["trailing_turn"] is not None:
+                    redelivers.append(
+                        f"model.turn:{state['trailing_turn']['index']}")
+                if state["pending_intent"] is not None:
+                    redelivers.append(
+                        f"intent:{state['pending_intent']['intent_id']}")
+                if state["admitted_not_executed"] is not None:
+                    redelivers.append(
+                        f"effect:{state['admitted_not_executed']['intent_id']}")
                 self.journal.append(RUN_RESUMED, {
                     "run_id": self.run_id,
                     "from_seq": self.journal.cursor - 1,
+                    "redelivers": redelivers,
                 })
 
             # human decisions on quarantined claims land before anything else
@@ -374,8 +387,15 @@ class Agent:
                     self.run_manager.registry.rejection_for_claim(cid):
                 verdict = {"verdict": "rejected", "method": "prior-rejection",
                            "details": "this claim was previously rejected"}
-                self._journal_claim(cid, intent_id, source_kind, source_ref,
-                                    content, verdict)
+                # O5: the prior-rejection path journals its claim directly
+                # (observed + verdict) — the only site that does so before
+                # verification is attempted
+                self.journal.append(CLAIM_OBSERVED, {
+                    "run_id": self.run_id, "claim_id": cid,
+                    "intent_id": intent_id, "source_kind": source_kind,
+                    "source_ref": source_ref, "bytes": len(content)})
+                self.journal.append(CLAIM_VERDICT, {
+                    "run_id": self.run_id, "claim_id": cid, **verdict})
                 return None
         if fact is not None:
             verdict = {"verdict": "verified", "method": "fact-cache",
@@ -434,15 +454,6 @@ class Agent:
                     "run_id": self.run_id, "on": ask_id})
                 return {"__waiting__": True, "claim_id": cid}
         return None
-
-    def _journal_claim(self, cid, intent_id, source_kind, source_ref,
-                       content, verdict):
-        self.journal.append(CLAIM_OBSERVED, {
-            "run_id": self.run_id, "claim_id": cid, "intent_id": intent_id,
-            "source_kind": source_kind, "source_ref": source_ref,
-            "bytes": len(content)})
-        self.journal.append(CLAIM_VERDICT, {
-            "run_id": self.run_id, "claim_id": cid, **verdict})
 
     def _file_claim_ask(self, cid: str, source_ref: str):
         adir = os.path.join(self.run_manager.runs_dir, "approvals")

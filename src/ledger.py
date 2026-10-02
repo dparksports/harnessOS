@@ -6,9 +6,9 @@ verifies the chain — an invalid journal is never appended to.
 """
 
 import hashlib
-import hashlib
 import json
 import os
+import threading
 from datetime import datetime, timezone
 
 from protocol import (GENESIS_PREV, JOURNAL_SNAPSHOT, PROTOCOL_VERSION,
@@ -55,30 +55,44 @@ class Ledger:
         self.clock = clock or wall_clock
         self.fd = None
         self.records = []
+        # Internal serialization: open/reload/append race each other when
+        # several threads share one Ledger (lazy open from readers while a
+        # writer appends). Without this, a concurrent _load duplicates or
+        # drops records from the in-memory view and the chain diverges
+        # from the file.
+        self._lock = threading.Lock()
 
     def open(self) -> "Ledger":
-        parent = os.path.dirname(os.path.abspath(self.path))
-        os.makedirs(parent, exist_ok=True)
-        # O_APPEND is load-bearing: multiple Ledger instances (and processes)
-        # share one journal file — every write must atomically land at EOF,
-        # never at a stale fd offset (which would overwrite sibling records).
-        self.fd = os.open(self.path,
-                          os.O_RDWR | os.O_CREAT | os.O_APPEND, 0o644)
-        self._load()
+        with self._lock:
+            if self.fd is not None:
+                return self
+            parent = os.path.dirname(os.path.abspath(self.path))
+            os.makedirs(parent, exist_ok=True)
+            # O_APPEND is load-bearing: multiple Ledger instances (and
+            # processes) share one journal file — every write must
+            # atomically land at EOF, never at a stale fd offset (which
+            # would overwrite sibling records).
+            self.fd = os.open(self.path,
+                              os.O_RDWR | os.O_CREAT | os.O_APPEND, 0o644)
+            self._load()
         return self
 
     def reload(self) -> "Ledger":
         """Re-read records from disk. Required before appending when other
         Ledger instances (or processes) may have appended — seq/prev must be
         derived from the file, never from a stale in-memory view."""
-        self.records = []
-        self._load()
+        with self._lock:
+            self.records = []
+            self._load()
         return self
 
     def close(self) -> None:
-        if self.fd is not None:
-            os.close(self.fd)
-            self.fd = None
+        with self._lock:
+            if self.fd is not None:
+                os.close(self.fd)
+                self.fd = None
+                # records stay readable after close: the scheduler inspects
+                # a run's journal after the agent closes it
 
     @property
     def cursor(self) -> int:
@@ -86,23 +100,32 @@ class Ledger:
         return len(self.records)
 
     def append(self, type: str, payload: dict) -> dict:
-        record = {
-            "v": PROTOCOL_VERSION,
-            "seq": len(self.records),
-            "ts": self.clock(),
-            "type": type,
-            "payload": payload,
-            "prev": self.records[-1]["hash"] if self.records else GENESIS_PREV,
-        }
-        record["hash"] = record_hash(record)
-        line = json.dumps(record, sort_keys=True, separators=(",", ":"),
-                          ensure_ascii=False) + "\n"
-        os.write(self.fd, line.encode("utf-8"))
-        os.fsync(self.fd)
-        self.records.append(record)
+        with self._lock:
+            if self.fd is None:
+                raise ValueError("ledger is not open")
+            record = {
+                "v": PROTOCOL_VERSION,
+                "seq": len(self.records),
+                "ts": self.clock(),
+                "type": type,
+                "payload": payload,
+                "prev": self.records[-1]["hash"] if self.records
+                else GENESIS_PREV,
+            }
+            record["hash"] = record_hash(record)
+            line = json.dumps(record, sort_keys=True,
+                              separators=(",", ":"),
+                              ensure_ascii=False) + "\n"
+            os.write(self.fd, line.encode("utf-8"))
+            os.fsync(self.fd)
+            self.records.append(record)
         return record
 
     def _load(self) -> None:
+        """Parse the file into self.records. The caller holds self._lock.
+        Always rebuilds the list from scratch, so concurrent open() calls
+        converge on the same view instead of duplicating records."""
+        self.records = []
         size = os.fstat(self.fd).st_size
         if size == 0:
             return

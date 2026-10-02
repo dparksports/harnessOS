@@ -92,10 +92,27 @@ class Registry:
     def _all_records(self) -> list:
         """Re-read the registry journal from disk on every read: multiple
         Registry instances (tests, RunManager, workers) share one file, and
-        the file — not any instance's memory — is the truth."""
+        the file — not any instance's memory — is the truth.
+
+        O10: a read racing another instance's append can see a torn final
+        line (the write hasn't finished). Only a torn LAST line is skipped;
+        a mid-file parse error still raises, because that is real
+        corruption, not concurrency. Readers never truncate — crash repair
+        belongs to the writer's own Ledger."""
         self._ensure_open()
         with open(self.journal.path) as f:
-            return [json.loads(line) for line in f if line.strip()]
+            lines = f.readlines()
+        records = []
+        for i, line in enumerate(lines):
+            if not line.strip():
+                continue
+            try:
+                records.append(json.loads(line))
+            except json.JSONDecodeError:
+                if i == len(lines) - 1:
+                    break
+                raise
+        return records
 
     def register(self, kind: str, name: str, content, created_by: str,
                  parents=None, gate=None) -> dict:

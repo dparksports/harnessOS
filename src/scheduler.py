@@ -101,6 +101,8 @@ class RunManager:
         self.sysj = Ledger(os.path.join(self.runs_dir, "system.journal.jsonl"))
         self.max_workers = max_workers
         self._lock = threading.Lock()
+        self._id_lock = threading.Lock()
+        self._allocated_run_ids = set()
         self._counter = 0
         self._queue = []
         self._sysj_open = False
@@ -342,21 +344,33 @@ class RunManager:
         from protocol import canonicalize
         params_hash = hashlib.sha256(
             canonicalize(params or {})).hexdigest()[:12]
-        run_id = f"{parent_run_id}.wf-{manifest['name']}-{params_hash}"
+        # O3: identical (parent, workflow, params) submissions must not
+        # share a journal. First id stays deterministic; collisions get a
+        # per-invocation suffix. The existence check + submit pair is
+        # serialized in-process by _id_lock.
+        base = f"{parent_run_id}.wf-{manifest['name']}-{params_hash}"
+        with self._id_lock:
+            run_id = base
+            n = 1
+            while run_id in self._allocated_run_ids or os.path.exists(
+                    os.path.join(self.runs_dir, run_id, "journal.jsonl")):
+                n += 1
+                run_id = f"{base}-{n}"
+            self._allocated_run_ids.add(run_id)
         readonly = manifest.get("readonly") is True
         replay_source = None
         if readonly:
             replay_source = self._replayable_run(manifest, art, params)
         caps = {}
         for key, val in manifest.get("capabilities_required", {}).items():
-            caller_val = (caller_capabilities or {}).get(key)
-            if isinstance(val, list):
-                if caller_val is None:
-                    caps[key] = val
-                else:
-                    caps[key] = sorted(set(val) & set(caller_val))
+            if caller_capabilities is None:
+                # operator trust: the direct API caller IS the operator
+                caps[key] = val
+            elif isinstance(val, list):
+                caps[key] = sorted(
+                    set(val) & set(caller_capabilities.get(key) or []))
             elif isinstance(val, bool):
-                caps[key] = bool(val and caller_val)
+                caps[key] = bool(val and caller_capabilities.get(key))
             else:
                 caps[key] = val
         spec = RunSpec(goal=f"workflow {manifest['name']}",

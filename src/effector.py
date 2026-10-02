@@ -195,9 +195,19 @@ class Effector:
                 "threshold": check["max_error"],
                 "passed": max_err <= check["max_error"]})
         import hashlib as _hl
+        from protocol import canonicalize as _canon
+        # O6: pin the eval to the exact datasets it measured, so a dataset
+        # silently changing after publication is detectable
+        dataset_sha256s = {}
+        for check in suite["content"]["checks"]:
+            ds = registry.by_name(check["dataset_name"])
+            if ds is not None:
+                dataset_sha256s[check["dataset_name"]] = "sha256:" + _hl.sha256(
+                    _canon(ds["content"])).hexdigest()
         report = {"model_id": model["artifact_id"],
                   "suite_name": intent["suite_name"],
                   "results": results,
+                  "dataset_sha256s": dataset_sha256s,
                   "passed": all(r["passed"] for r in results)}
         report["content_sha256"] = "sha256:" + _hl.sha256(
             json.dumps(report, sort_keys=True).encode("utf-8")).hexdigest()
@@ -215,6 +225,7 @@ class Effector:
             {"claim_kind": "model-gate", "model_id": model["artifact_id"],
              "model_name": intent["model_name"],
              "suite_name": intent["suite_name"],
+             "dataset_sha256s": dataset_sha256s,
              "passed": report["passed"]},
             created_by=run_id or "unknown",
             parents=[model["artifact_id"]])

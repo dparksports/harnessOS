@@ -437,3 +437,37 @@ validate_record), `test/test_protocol.py`.
   (the debt retirement) written to `prompts/m21/`.
 - **Acceptance:** 257 tests green; all demos PASS; grand integration
   verified end to end.
+
+## Milestone 21 close-out — the debt retirement (v2.1.1)
+
+- **M21-0**: `docs/AUDIT.md` regenerated from code — every open item
+  re-verified with file:line evidence. Findings: O1/O7/O9 were already
+  fixed in code (missing only tests), O3/O4/O5/O6/O10 were real and
+  open, O2/O8 dispositioned with written rationale.
+- **M21-1 (O1)**: the server's grant contract made explicit —
+  `grants=None` (operator trust), `grants={}` (delegate nothing; the
+  old code leaked full manifest caps to an empty-grants caller),
+  `grants={...}` (exactly those caps, intersected with the manifest).
+  Four HTTP-layer posture tests.
+- **M21-2 (O3, O10)**: workflow run ids stay deterministic for the
+  first submission and get a per-invocation suffix on collision (the
+  replay cache keys on workflow_cache artifacts, not run ids).
+  Registry reads tolerate a torn final line; mid-file corruption still
+  raises; readers never truncate. **Bonus kernel find**: the O10
+  concurrency test exposed `Ledger.open()` as non-idempotent under
+  concurrent lazy open (records duplicated in memory) — the Ledger now
+  serializes open/reload/append/close internally.
+- **M21-3 (O4, O5, O6)**: `run.resumed` carries `redelivers` naming the
+  redelivered turn/intent/effect; `_journal_claim` inlined and deleted;
+  eval reports and gate facts carry `dataset_sha256s` pinning the exact
+  datasets measured.
+- **M21-4 (O7, O8)**: over-budget train manifests rejected at coverage
+  time (regression test); `assert_stable` kept as a tested public
+  diagnostic, deliberately off the hot path with rationale recorded.
+- **M21-5**: 270 tests green; all 22 demos PASS (including the chaos
+  matrix in the resilience demo and the 14-boundary security audit).
+- **M21-6**: `docs/AUDIT.md` shows zero open items; release v2.1.1
+  tagged. M22 prompt chain (the living models) written to
+  `prompts/m22/`.
+- **Acceptance:** 270 tests green; all demos PASS; zero open audit
+  items.

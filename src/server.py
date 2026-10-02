@@ -17,11 +17,18 @@ MAX_BODY = 64 * 1024
 
 def serve(manifest_name, runs_dir, port, grants=None, auth_token=None):
     """Serve a registered workflow. Blocking; returns the server (for tests:
-    run in a thread and call shutdown())."""
+    run in a thread and call shutdown()).
+
+    Grant postures: `grants=None` means the endpoint runs with the
+    manifest's declared capabilities (operator trust — the localhost dev
+    posture). `grants={}` delegates NOTHING: the run may only do steps
+    that need no capabilities. `grants={...}` delegates exactly the named
+    capabilities, and `run_workflow` intersects them with the manifest's
+    declaration, so the run can never exceed the caller's grants."""
     manager = RunManager(runs_dir, max_workers=2)
     lock = threading.Lock()
     token = auth_token
-    registered_grants = dict(grants or {})
+    registered_grants = grants  # None vs {} are distinct postures
 
     class _Handler(BaseHTTPRequestHandler):
         def _json(self, payload, status=200):
@@ -37,7 +44,7 @@ def serve(manifest_name, runs_dir, port, grants=None, auth_token=None):
                 return self._json({"status": "ok",
                                    "manifest": manifest_name,
                                    "grants": sorted(
-                                       registered_grants.keys())})
+                                       (registered_grants or {}).keys())})
             if self.path == "/runs":
                 runs = {}
                 sysj = os.path.join(manager.runs_dir,
@@ -94,7 +101,9 @@ def serve(manifest_name, runs_dir, port, grants=None, auth_token=None):
                 with lock:
                     run_id = manager.run_workflow(
                         manifest_name, params, parent_run_id="endpoint",
-                        caller_capabilities=dict(registered_grants))
+                        caller_capabilities=(dict(registered_grants)
+                                             if registered_grants
+                                             is not None else None))
                     outcomes = manager.run_all()
                 outcome = outcomes.get(run_id, "unknown")
                 self._json({"run_id": run_id, "outcome": outcome})
