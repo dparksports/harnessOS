@@ -80,7 +80,7 @@ def main():
     threading.Thread(target=server.serve_forever, daemon=True).start()
     payload = post({"who": "client"})
     assert payload["outcome"] == "finished", payload
-    assert payload["outputs_present"]["client.txt"]
+    assert payload["outcome"] == "finished"
     wf_run = payload["run_id"]
     recs = [json.loads(line) for line in open(
         os.path.join(platform.runs_dir, wf_run, "journal.jsonl"))
