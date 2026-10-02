@@ -60,6 +60,11 @@ SCHED_PREEMPTED = "sched.preempted"
 JOURNAL_SNAPSHOT = "journal.snapshot"
 JOURNAL_MIGRATED = "journal.migrated"
 
+NEGOTIATION_PROPOSED = "negotiation.proposed"
+NEGOTIATION_ACCEPTED = "negotiation.accepted"
+NEGOTIATION_REJECTED = "negotiation.rejected"
+AGENT_MESSAGE = "agent.message"
+
 RECORD_TYPES = frozenset({
     RUN_STARTED, RUN_RESUMED, RUN_SPAWNED, MODEL_TURN,
     INTENT_PROPOSED, INTENT_ADMITTED, INTENT_DENIED,
@@ -70,6 +75,8 @@ RECORD_TYPES = frozenset({
     CLAIM_OBSERVED, CLAIM_VERDICT, INTENT_ASKED, RUN_WAITING, DECISION_HUMAN,
     GRANT_GRANTED, GRANT_REVOKED, RUN_REPLAYED, QUOTA_EXCEEDED,
     JOURNAL_SNAPSHOT, JOURNAL_MIGRATED, SCHED_PREEMPTED,
+    NEGOTIATION_PROPOSED, NEGOTIATION_ACCEPTED, NEGOTIATION_REJECTED,
+    AGENT_MESSAGE,
 })
 
 
@@ -85,7 +92,7 @@ INTENT_KINDS = frozenset({
     "write_file", "read_file", "list_dir", "run_command", "fetch_url",
     "spawn_run", "train.start", "train.finetune", "eval.run", "model.infer",
     "model.route", "memory.recall", "skill.run", "run.fork",
-    "package.install", "model.merge",
+    "package.install", "model.merge", "agent.negotiate", "agent.message",
 })
 
 
@@ -155,6 +162,14 @@ def validate_intent(intent) -> None:
     if kind == "package.install" and not isinstance(intent.get("package"),
                                                     dict):
         raise ValueError("package.install requires a package object")
+    if kind == "agent.negotiate":
+        for field in ("target_agent", "task_description"):
+            if not isinstance(intent.get(field), str) or not intent.get(field):
+                raise ValueError(f"agent.negotiate requires {field}")
+    if kind == "agent.message":
+        for field in ("target_agent", "message"):
+            if not isinstance(intent.get(field), str) or not intent.get(field):
+                raise ValueError(f"agent.message requires {field}")
     if kind == "model.merge":
         for field in ("base_name", "merged_name", "suite_name"):
             if not isinstance(intent.get(field), str) or not intent.get(field):

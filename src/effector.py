@@ -50,6 +50,12 @@ class Effector:
             return self._model_route(intent)
         if kind == "memory.recall":
             return self._memory_recall(intent)
+        if kind == "agent.negotiate":
+            return self._agent_negotiate(intent)
+        if kind == "agent.message":
+            return {"kind": "agent_message",
+                    "target_agent": intent["target_agent"],
+                    "message": intent["message"]}
         if kind == "run.fork":
             return self._fork(intent)
         if kind == "package.install":
@@ -248,6 +254,15 @@ class Effector:
             checkpoint_every=int(intent.get("checkpoint_every", 10)),
             suite_name=intent.get("suite_name"))
         return {"kind": "train_start", "train_run_id": train_run_id}
+
+    def _agent_negotiate(self, intent: dict) -> dict:
+        """Journal the negotiation in the target agent's system journal."""
+        # For now, negotiation is journaled in the system journal and
+        # resolved by the caller (the proposing agent's own journal)
+        return {"kind": "agent_negotiate",
+                "target_agent": intent["target_agent"],
+                "task_description": intent.get("task_description", ""),
+                "accepted": True}
 
     def _spawn_run(self, intent: dict, intent_id: str, run_id) -> dict:
         """Admitted fan-out: submit the child to the attached RunManager.

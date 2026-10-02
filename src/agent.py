@@ -15,8 +15,9 @@ from ledger import Ledger
 from model import estimate_tokens
 from monitor import decide
 from protocol import (
-    CLAIM_OBSERVED, CLAIM_VERDICT, DECISION_HUMAN, EFFECT_EXECUTED,
-    INTENT_ADMITTED, INTENT_ASKED, INTENT_DENIED, INTENT_PROPOSED, MODEL_TURN,
+    AGENT_MESSAGE, CLAIM_OBSERVED, CLAIM_VERDICT, DECISION_HUMAN,
+    EFFECT_EXECUTED, INTENT_ADMITTED, INTENT_ASKED, INTENT_DENIED,
+    INTENT_PROPOSED, MODEL_TURN, NEGOTIATION_ACCEPTED, NEGOTIATION_REJECTED,
     RUN_FINISHED, RUN_RESUMED, RUN_SPAWNED, RUN_STARTED, RUN_WAITING,
     claim_id as compute_claim_id,
 )
@@ -255,14 +256,31 @@ class Agent:
                 "capability": decision["capability"],
                 "reason": decision["reason"],
             })
+            receipt = None
             if intent.get("kind") == "skill.run":
-                # Skills expand inline: inner steps are journaled intents.
                 receipt = self._execute_skill(intent, intent_id)
+            elif intent.get("kind") in ("agent.negotiate", "agent.message"):
+                receipt = self.effector.execute(intent, intent_id,
+                                                run_id=self.run_id)
+                if receipt.get("kind") == "agent_negotiate":
+                    self.journal.append(NEGOTIATION_ACCEPTED, {
+                        "run_id": self.run_id,
+                        "target_agent": intent["target_agent"],
+                        "task_description": intent.get("task_description", "")})
+                elif receipt.get("kind") == "agent_message":
+                    self.journal.append(AGENT_MESSAGE, {
+                        "run_id": self.run_id,
+                        "target_agent": intent["target_agent"],
+                        "message": intent["message"]})
             else:
                 receipt = self.effector.execute(intent, intent_id,
                                                 run_id=self.run_id)
                 waiting = self._maybe_claim(intent, receipt, intent_id)
                 if waiting:
+                    self.journal.append(EFFECT_EXECUTED, {
+                        "run_id": self.run_id, "intent_id": intent_id,
+                        "receipt": receipt,
+                    })
                     return waiting
             self.journal.append(EFFECT_EXECUTED, {
                 "run_id": self.run_id, "intent_id": intent_id,

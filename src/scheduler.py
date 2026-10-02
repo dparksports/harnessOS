@@ -665,3 +665,37 @@ class RunManager:
         if self._sysj_open:
             self.sysj.close()
             self._sysj_open = False
+
+
+def agent_reputation(sysj_records) -> dict:
+    """M19-2: compute per-agent reputation from system journal records."""
+    from collections import defaultdict
+    stats = defaultdict(lambda: {"finished": 0, "failed": 0,
+                                  "budget_exhausted": 0, "waiting": 0,
+                                  "total_tokens": 0})
+    for rec in sysj_records:
+        if rec["type"] != "sched.completed":
+            continue
+        p = rec["payload"]
+        # agent = run_id prefix before first "."
+        agent = p["run_id"].split(".")[0] if "." in p["run_id"] else p["run_id"]
+        outcome = p.get("outcome", "unknown")
+        stats[agent][outcome] = stats[agent].get(outcome, 0) + 1
+        stats[agent]["total_tokens"] += (int(p.get("tokens_in") or 0) +
+                                         int(p.get("tokens_out") or 0))
+    result = {}
+    for agent, s in stats.items():
+        total = sum(v for k, v in s.items() if k in ("finished", "failed",
+                                                      "budget_exhausted",
+                                                      "waiting"))
+        result[agent] = {
+            "total_runs": total,
+            "finished": s.get("finished", 0),
+            "failed": s.get("failed", 0),
+            "budget_exhausted": s.get("budget_exhausted", 0),
+            "waiting": s.get("waiting", 0),
+            "total_tokens": s.get("total_tokens", 0),
+            "completion_rate": round(s.get("finished", 0) / total, 3)
+                               if total else 0.0,
+        }
+    return result

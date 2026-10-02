@@ -235,6 +235,16 @@ def _decide_raw(intent: dict, capabilities: dict) -> dict:
         return _admit(f"skill:{skill_name}",
                       "skill granted; capabilities narrowed")
 
+    if kind == "agent.negotiate":
+        if not caps.get("allow_negotiate"):
+            return _deny("negotiation not granted")
+        return _admit("negotiate", "negotiation granted")
+
+    if kind == "agent.message":
+        if not caps.get("allow_messages"):
+            return _deny("messaging not granted")
+        return _admit("message", "messaging granted")
+
     if kind == "run.fork":
         if not caps.get("allow_fork"):
             return _deny("fork not granted")
