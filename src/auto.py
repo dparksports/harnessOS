@@ -1,6 +1,7 @@
-"""The self-sustaining system (M14): the OS observes its own behavior and
-self-improves. This module wires the autonomous loops: auto-distillation,
-auto-budget tuning, auto-chaos generation.
+"""The self-sustaining system (M14/M15): the OS observes its own behavior,
+self-improves, and maintains itself. This module wires the autonomous loops:
+auto-compaction, auto-distillation, auto-budget tuning, auto-chaos
+generation.
 """
 
 import json
@@ -8,6 +9,23 @@ import os
 
 from distiller import mine_skill
 from profiler import profile_journal
+
+
+def auto_compact(runs_dir, threshold_bytes=65536, keep_tail=5):
+    """M15-0: scan for run journals exceeding the size threshold and compact
+    them. Returns the number of journals compacted."""
+    from ledger import compact_journal
+    compacted = 0
+    for name in sorted(os.listdir(runs_dir)):
+        journal_path = os.path.join(runs_dir, name, "journal.jsonl")
+        if not os.path.isfile(journal_path):
+            continue
+        if os.path.getsize(journal_path) <= threshold_bytes:
+            continue
+        report = compact_journal(journal_path, keep_tail=keep_tail)
+        if report.get("compacted"):
+            compacted += 1
+    return compacted
 
 
 def auto_distill(runs_dir, registry, min_runs=2, dry_run=False):
@@ -180,3 +198,47 @@ def improvement_dashboard(runs_dir, registry, baseline_path=None):
         with open(baseline_path) as f:
             dashboard["baseline"] = json.load(f)
     return dashboard
+
+
+def auto_backup(runs_dir, dest_parent):
+    """M15-1: create a timestamped backup of the namespace."""
+    from backup import backup_namespace
+    return backup_namespace(runs_dir, dest_parent)
+
+# M15-2: auto-distillation — the distiller runs continuously (wire into
+# the maintenance cycle below).
+
+# M15-3: auto-budget tuning — the profiler adjusts budgets from measured
+# costs (wire into the maintenance cycle below).
+
+# M15-4: auto-chaos — chaos scenarios generated from real journal patterns
+# (wire into the maintenance cycle below).
+
+
+def maintenance_cycle(runs_dir, registry, backup_dest=None,
+                      compact_threshold=65536, budget_headroom=1.2):
+    """Run all autonomous maintenance operations in sequence. Returns a
+    summary of what was done."""
+    summary = {}
+
+    # M15-0: auto-compaction
+    summary["journals_compacted"] = auto_compact(
+        runs_dir, threshold_bytes=compact_threshold)
+
+    # M15-2: auto-distillation
+    summary["skills_discovered"] = auto_distill(runs_dir, registry)
+
+    # M15-3: auto-budget tuning
+    summary["budget_suggestions"] = auto_tune_budgets(
+        runs_dir, registry, headroom_factor=budget_headroom)
+
+    # M15-4: auto-chaos scenarios
+    summary["chaos_scenarios"] = auto_chaos_scenarios(runs_dir)
+
+    # M15-1: auto-backup
+    if backup_dest:
+        from backup import backup_namespace
+        report = backup_namespace(runs_dir, backup_dest)
+        summary["backup"] = report["backup_dir"]
+
+    return summary
