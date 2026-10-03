@@ -1,0 +1,494 @@
+"""M24: the operator console — one command surface for the whole OS.
+
+Every command reads and writes the same ledger the kernel does. Global
+flags: `--json` emits machine-readable output for every command; `--root`
+selects the project directory (default: the working directory). Exit
+codes: 0 ok, 1 usage, 2 failure.
+
+    harness init [dir]                  scaffold a project
+    harness run submit --goal G ...     submit and run a governed run
+    harness run status <id> | run list  outcomes from the system journal
+    harness approvals list | decide F --approve|--reject
+    harness journal verify [run] | journal tail [run] [-n N]
+    harness doctor | metrics | dashboard
+    harness serve <workflow> --port N
+    harness schedule add <expr> <goal> | ls | rm <id>
+    harness watch [--once]
+    harness backup | restore <dir>
+"""
+
+import argparse
+import json
+import os
+import sys
+
+EXIT_OK, EXIT_USAGE, EXIT_FAILURE = 0, 1, 2
+
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if os.path.isdir(os.path.join(REPO, "src")):
+    sys.path.insert(0, os.path.join(REPO, "src"))
+
+
+class UsageError(Exception):
+    """Operator error — exit 1."""
+
+
+def _runs_dir(args):
+    return os.path.join(args.root, "runs")
+
+
+def _manager(args):
+    from scheduler import RunManager
+    return RunManager(_runs_dir(args), max_workers=2)
+
+
+def _parse_cap(value):
+    v = value.split("=", 1)[1]
+    if v in ("true", "false"):
+        return v == "true"
+    if v.isdigit():
+        return int(v)
+    return [item for item in v.split(",") if item]
+
+
+def _caps_from(pairs):
+    caps = {}
+    for pair in pairs or []:
+        if "=" not in pair:
+            raise UsageError(f"--cap expects key=value, got {pair!r}")
+        key = pair.split("=", 1)[0]
+        caps[key] = _parse_cap(pair)
+    return caps
+
+
+def _steps_from(path, goal):
+    if path:
+        with open(path) as f:
+            steps = json.load(f)
+        if not isinstance(steps, list):
+            raise UsageError("steps file must hold a JSON list")
+        return steps
+    return [{"kind": "final", "answer": f"done: {goal}"}]
+
+
+# -- init ---------------------------------------------------------------
+
+SAMPLE_WORKFLOW = {
+    "name": "greeting", "version": "1.0", "inputs": ["who"],
+    "steps": [{"name": "write", "kind": "intents", "intents": [
+        {"kind": "write_file", "path": "hello-{{who}}.txt",
+         "content": "greetings from harnessOS"}]}],
+    "capabilities_required": {}, "outputs": ["hello-{{who}}.txt"]}
+
+
+def cmd_init(args):
+    root = args.dir or args.root
+    config_path = os.path.join(root, "harness.json")
+    if os.path.exists(config_path) and not args.force:
+        return {"status": "exists", "root": root,
+                "note": "already initialized; use --force to rewrite"}
+    os.makedirs(os.path.join(root, "runs"), exist_ok=True)
+    os.makedirs(os.path.join(root, "workflows"), exist_ok=True)
+    config = {
+        "project": os.path.basename(os.path.abspath(root)),
+        "model": {"provider_env": ["HARNESSOS_BASE_URL", "HARNESSOS_API_KEY",
+                                   "HARNESSOS_MODEL"]},
+        "budgets": {"max_total_tokens": 20000},
+        "quiet_hours": {"from": 22, "to": 6},
+    }
+    with open(config_path, "w") as f:
+        json.dump(config, f, indent=2, sort_keys=True)
+    wf_path = os.path.join(root, "workflows", "greeting.json")
+    with open(wf_path, "w") as f:
+        json.dump(SAMPLE_WORKFLOW, f, indent=2, sort_keys=True)
+    from scheduler import RunManager
+    from schedules import ScheduleRunner
+    mgr = RunManager(os.path.join(root, "runs"), max_workers=2)
+    mgr.registry.register("workflow", "greeting", SAMPLE_WORKFLOW, "init")
+    runner = ScheduleRunner(os.path.join(root, "runs"), mgr,
+                            quiet_hours=config["quiet_hours"])
+    runner.create("0 9 * * *", "daily check-in",
+                  capabilities={"allow_commands": []},
+                  steps=[{"kind": "final", "answer": "daily check-in done"}],
+                  schedule_id="daily-checkin")
+    return {"status": "initialized", "root": os.path.abspath(root),
+            "config": config_path, "sample_workflow": wf_path,
+            "schedule": "daily-checkin (0 9 * * *)"}
+
+
+# -- run operations ------------------------------------------------------
+
+def cmd_run_submit(args):
+    mgr = _manager(args)
+    from scheduler import RunSpec
+    from ledger import LogicalClock
+    caps = _caps_from(args.cap)
+    if args.unattended:
+        caps["unattended"] = True
+    run_id = args.run_id
+    spec = RunSpec(goal=args.goal, run_id=run_id, capabilities=caps,
+                   steps=_steps_from(args.steps_file, args.goal),
+                   max_total_tokens=args.max_tokens)
+    mgr.submit(spec)
+    outcomes = mgr.run_all()
+    rid = spec.run_id
+    return {"run_id": rid, "outcome": outcomes.get(rid, "unknown")}
+
+
+def _completed(args, run_id=None, last=None):
+    """sched.completed payloads from the system journal, which is lazily
+    opened — open and re-read from disk before scanning."""
+    mgr = _manager(args)
+    mgr.sysj.open()
+    mgr.sysj.reload()
+    rows = [r["payload"] for r in mgr.sysj.records
+            if r["type"] == "sched.completed"
+            and (run_id is None or r["payload"]["run_id"] == run_id)]
+    if last is not None:
+        rows = rows[-last:]
+    return rows
+
+
+def cmd_run_status(args):
+    rows = _completed(args, run_id=args.run_id)
+    if not rows:
+        raise UsageError(f"no completed run {args.run_id!r}")
+    return rows[-1]
+
+
+def cmd_run_list(args):
+    return {"runs": _completed(args, last=args.last)}
+
+
+def _ask_files(args):
+    adir = os.path.join(_runs_dir(args), "approvals")
+    if not os.path.isdir(adir):
+        return []
+    return [os.path.join(adir, n) for n in sorted(os.listdir(adir))
+            if n.endswith(".ask.json")]
+
+
+def cmd_approvals_list(args):
+    asks = []
+    for path in _ask_files(args):
+        with open(path) as f:
+            ask = json.load(f)
+        asks.append({"file": os.path.basename(path), "run_id":
+                     ask["run_id"], "intent_id": ask.get("intent_id"),
+                     "kind": ask.get("intent", {}).get("kind"),
+                     "reason": ask.get("reason"),
+                     "decided": bool(ask.get("decision")),
+                     "approved": (ask.get("decision") or {}).get("approved")})
+    return {"approvals": asks,
+            "pending": sum(1 for a in asks if not a["decided"])}
+
+
+def cmd_approvals_decide(args):
+    matches = [p for p in _ask_files(args)
+               if args.ask in os.path.basename(p)]
+    if len(matches) != 1:
+        raise UsageError(f"ask file {args.ask!r} not found or ambiguous")
+    path = matches[0]
+    with open(path) as f:
+        ask = json.load(f)
+    if ask.get("decision"):
+        raise UsageError(f"ask {args.ask!r} already decided")
+    from datetime import datetime, timezone
+    ask["decision"] = {"approved": args.approve, "by": "operator",
+                       "at": datetime.now(timezone.utc).isoformat()}
+    with open(path, "w") as f:
+        json.dump(ask, f, indent=1)
+    from ledger import Ledger
+    from protocol import DECISION_HUMAN
+    journal = Ledger(os.path.join(_runs_dir(args),
+                                  "system.journal.jsonl"))
+    journal.open()
+    journal.append(DECISION_HUMAN, {
+        "ask_file": os.path.basename(path), "run_id": ask["run_id"],
+        "intent_id": ask.get("intent_id"), "claim_id": ask.get("claim_id"),
+        "approved": args.approve})
+    journal.close()
+    return {"file": os.path.basename(path), "run_id": ask["run_id"],
+            "approved": args.approve}
+
+
+# -- observability --------------------------------------------------------
+
+def cmd_journal_verify(args):
+    from ledger import verify_chain, ChainError
+    if args.run:
+        path = os.path.join(_runs_dir(args), args.run, "journal.jsonl")
+    else:
+        path = os.path.join(_runs_dir(args), "system.journal.jsonl")
+    if not os.path.isfile(path):
+        raise UsageError(f"no journal at {path}")
+    with open(path) as f:
+        records = [json.loads(line) for line in f if line.strip()]
+    verify_chain(records)
+    return {"journal": path, "records": len(records), "verified": True}
+
+
+def cmd_journal_tail(args):
+    if args.run:
+        path = os.path.join(_runs_dir(args), args.run, "journal.jsonl")
+    else:
+        path = os.path.join(_runs_dir(args), "system.journal.jsonl")
+    if not os.path.isfile(path):
+        raise UsageError(f"no journal at {path}")
+    with open(path) as f:
+        records = [json.loads(line) for line in f if line.strip()
+                   for line in [line]][-args.n:]
+    return {"journal": path, "records": [
+        {"seq": r["seq"], "type": r["type"], "payload": r["payload"]}
+        for r in records]}
+
+
+def cmd_doctor(args):
+    import io
+    import contextlib
+    from doctor import run_doctor
+    # run_doctor narrates to stdout; capture it so --json stays clean
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        findings = run_doctor(_runs_dir(args))
+    return {"findings": findings, "count": len(findings),
+            "report": buf.getvalue().strip()}
+
+
+def cmd_metrics(args):
+    from metrics import export_metrics
+    return {"metrics": export_metrics(_runs_dir(args))}
+
+
+def cmd_dashboard(args):
+    from auto import improvement_dashboard
+    return improvement_dashboard(_runs_dir(args), _manager(args).registry)
+
+
+# -- operations ------------------------------------------------------------
+
+def cmd_serve(args):
+    from server import serve
+    grants = None
+    if args.grants:
+        with open(args.grants) as f:
+            grants = json.load(f)
+    httpd = serve(args.workflow, _runs_dir(args), args.port,
+                  grants=grants, auth_token=args.auth_token)
+    print(f"serving {args.workflow} on "
+          f"http://127.0.0.1:{args.port} (Ctrl-C to stop)")
+    try:
+        httpd.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        httpd.server_close()
+    return {"served": args.workflow, "port": args.port}
+
+
+def cmd_schedule_add(args):
+    from schedules import ScheduleRunner
+    runner = ScheduleRunner(_runs_dir(args), _manager(args))
+    sched = runner.create(args.expr, args.goal,
+                          capabilities=_caps_from(args.cap),
+                          steps=_steps_from(args.steps_file, args.goal),
+                          schedule_id=args.id)
+    return {"schedule": sched["schedule_id"], "expr": args.expr}
+
+
+def cmd_schedule_ls(args):
+    from schedules import ScheduleRunner
+    runner = ScheduleRunner(_runs_dir(args), _manager(args))
+    return {"schedules": runner.list()}
+
+
+def cmd_schedule_rm(args):
+    from schedules import ScheduleRunner
+    runner = ScheduleRunner(_runs_dir(args), _manager(args))
+    if args.id not in runner.list():
+        raise UsageError(f"unknown schedule {args.id!r}")
+    runner.delete(args.id)
+    return {"deleted": args.id}
+
+
+def cmd_watch(args):
+    from watch import WatchLoop
+    loop = WatchLoop(_runs_dir(args), manager=_manager(args))
+    if args.once:
+        # --now anchors the tick's clock (epoch ms); default is wall time
+        loop.tick(now_ms=args.now)
+        return {"ticked": True, "now": args.now}
+    print("watching: schedules, triggers, parked runs (Ctrl-C to stop)")
+    try:
+        loop.run_forever(interval_s=args.interval)
+    except KeyboardInterrupt:
+        loop.stop()
+    return {"watched": True, "ticks": loop._ticks}
+
+
+def cmd_backup(args):
+    from backup import backup_namespace
+    from ledger import Ledger
+    # ensure the system journal exists before snapshotting: an idle
+    # project has no sysj file until its first run (lazy O_CREAT)
+    Ledger(os.path.join(_runs_dir(args),
+                        "system.journal.jsonl")).open().close()
+    report = backup_namespace(_runs_dir(args),
+                              os.path.join(_runs_dir(args), "backups"))
+    return report
+
+
+def cmd_restore(args):
+    from backup import restore_namespace
+    return restore_namespace(args.backup, _runs_dir(args))
+
+
+# -- wiring ----------------------------------------------------------------
+
+def build_parser():
+    p = argparse.ArgumentParser(prog="harness",
+                                description="harnessOS operator console")
+    p.add_argument("--json", action="store_true",
+                   help="machine-readable output")
+    p.add_argument("--root", default=".", help="project directory")
+    sub = p.add_subparsers(dest="cmd")
+
+    sp = sub.add_parser("init")
+    sp.add_argument("dir", nargs="?", default=None)
+    sp.add_argument("--force", action="store_true")
+    sp.set_defaults(fn=cmd_init)
+
+    sp = sub.add_parser("run")
+    runsub = sp.add_subparsers(dest="run_cmd", required=True)
+    s = runsub.add_parser("submit")
+    s.add_argument("--goal", required=True)
+    s.add_argument("--cap", action="append", default=[],
+                   help="capability key=value (lists comma-separated)")
+    s.add_argument("--steps-file")
+    s.add_argument("--run-id")
+    s.add_argument("--max-tokens", type=int, default=None)
+    s.add_argument("--unattended", action="store_true")
+    s.set_defaults(fn=cmd_run_submit)
+    s = runsub.add_parser("status")
+    s.add_argument("run_id")
+    s.set_defaults(fn=cmd_run_status)
+    s = runsub.add_parser("list")
+    s.add_argument("--last", type=int, default=20)
+    s.set_defaults(fn=cmd_run_list)
+
+    sp = sub.add_parser("approvals")
+    apprsub = sp.add_subparsers(dest="appr_cmd", required=True)
+    apprsub.add_parser("list").set_defaults(fn=cmd_approvals_list)
+    s = apprsub.add_parser("decide")
+    s.add_argument("ask", help="ask file name (or unique prefix)")
+    group = s.add_mutually_exclusive_group(required=True)
+    group.add_argument("--approve", action="store_true")
+    group.add_argument("--reject", action="store_true")
+    s.set_defaults(fn=cmd_approvals_decide, approve=False, reject=False)
+
+    sp = sub.add_parser("journal")
+    jsub = sp.add_subparsers(dest="j_cmd", required=True)
+    s = jsub.add_parser("verify")
+    s.add_argument("run", nargs="?", default=None)
+    s.set_defaults(fn=cmd_journal_verify)
+    s = jsub.add_parser("tail")
+    s.add_argument("run", nargs="?", default=None)
+    s.add_argument("-n", type=int, default=10)
+    s.set_defaults(fn=cmd_journal_tail)
+
+    sub.add_parser("doctor").set_defaults(fn=cmd_doctor)
+    sub.add_parser("metrics").set_defaults(fn=cmd_metrics)
+    sub.add_parser("dashboard").set_defaults(fn=cmd_dashboard)
+
+    sp = sub.add_parser("serve")
+    sp.add_argument("workflow")
+    sp.add_argument("--port", type=int, required=True)
+    sp.add_argument("--grants", help="JSON file with caller grants")
+    sp.add_argument("--auth-token")
+    sp.set_defaults(fn=cmd_serve)
+
+    sp = sub.add_parser("schedule")
+    schsub = sp.add_subparsers(dest="sch_cmd", required=True)
+    s = schsub.add_parser("add")
+    s.add_argument("expr", help="five-field cron expression, quoted")
+    s.add_argument("goal")
+    s.add_argument("--cap", action="append", default=[])
+    s.add_argument("--steps-file")
+    s.add_argument("--id")
+    s.set_defaults(fn=cmd_schedule_add)
+    schsub.add_parser("ls").set_defaults(fn=cmd_schedule_ls)
+    s = schsub.add_parser("rm")
+    s.add_argument("id")
+    s.set_defaults(fn=cmd_schedule_rm)
+
+    sp = sub.add_parser("watch")
+    sp.add_argument("--once", action="store_true")
+    sp.add_argument("--interval", type=float, default=1.0)
+    sp.add_argument("--now", type=int, default=None,
+                    help="anchor the tick clock (epoch ms)")
+    sp.set_defaults(fn=cmd_watch)
+
+    sub.add_parser("backup").set_defaults(fn=cmd_backup)
+    sp = sub.add_parser("restore")
+    sp.add_argument("backup")
+    sp.set_defaults(fn=cmd_restore)
+
+    return p
+
+
+def main(argv=None):
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if not getattr(args, "cmd", None):
+        parser.print_help()
+        return EXIT_USAGE
+    try:
+        payload = args.fn(args)
+    except UsageError as e:
+        if args.json:
+            print(json.dumps({"error": str(e)}))
+        else:
+            print(f"error: {e}", file=sys.stderr)
+        return EXIT_USAGE
+    except FileNotFoundError as e:
+        if args.json:
+            print(json.dumps({"error": str(e)}))
+        else:
+            print(f"error: {e}", file=sys.stderr)
+        return EXIT_FAILURE
+    except Exception as e:  # noqa: BLE001 — the CLI reports, never crashes
+        if args.json:
+            print(json.dumps({"error": f"{type(e).__name__}: {e}"}))
+        else:
+            print(f"failure: {type(e).__name__}: {e}", file=sys.stderr)
+        return EXIT_FAILURE
+    if args.json:
+        print(json.dumps(payload, indent=2, sort_keys=True,
+                         default=str))
+    else:
+        _print_human(payload)
+    return EXIT_OK
+
+
+def _print_human(payload, indent=0):
+    pad = "  " * indent
+    if isinstance(payload, dict):
+        for k, v in payload.items():
+            if isinstance(v, (dict, list)):
+                print(f"{pad}{k}:")
+                _print_human(v, indent + 1)
+            else:
+                print(f"{pad}{k}: {v}")
+    elif isinstance(payload, list):
+        for item in payload:
+            if isinstance(item, (dict, list)):
+                _print_human(item, indent)
+                print()
+            else:
+                print(f"{pad}- {item}")
+    else:
+        print(f"{pad}{payload}")
+
+
+if __name__ == "__main__":
+    sys.exit(main())

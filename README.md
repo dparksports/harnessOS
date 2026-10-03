@@ -11,8 +11,33 @@ journaled durably. The result: every side effect is attributable to a capability
 grant, every refusal is on the record, and any run can be killed and resumed
 exactly where it left off.
 
-**Status: Milestone 0 complete** — the protocol is real, tested, and proven with
-a live `kill -9` resume demo. Python 3.9, stdlib only, zero dependencies.
+**Status: v2.4.0 (Milestone 24)** — 25 milestones designed, 24
+implemented: kernel, platform, federation, learning, social OS, grand
+integration, debt retirement (zero open audit items), living models,
+the always-on OS, and the operator console. Python 3.9, stdlib + numpy +
+requests, zero other dependencies for the TCB.
+
+## Quickstart (the operator console)
+
+Everything an operator does goes through one command surface:
+
+```
+$ harness init                      # scaffold: config, runs/, sample workflow, first schedule
+$ harness run submit --goal "write the onboarding report" --run-id day1
+{"outcome": "finished", "run_id": "day1"}
+$ harness run status day1           # outcome, tokens, answer — from the journal
+$ harness approvals decide r9.intent-1.ask.json --approve
+$ harness journal verify            # chain check; exit 2 on break
+$ harness metrics | harness doctor | harness dashboard
+$ harness schedule add "0 9 * * *" "morning digest" --id morning
+$ harness watch                     # schedules + triggers + parked runs + maintenance
+$ harness backup                    # snapshot; restore with `harness restore <dir>`
+```
+
+Every command takes `--json` for machine-readable output and follows the
+exit-code contract (0 ok, 1 usage error, 2 failure). The CLI is a thin
+surface over the same modules the kernel uses — nothing bypasses the
+ledger.
 
 ## The three-beat demo (the exit criterion)
 

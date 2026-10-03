@@ -546,3 +546,42 @@ validate_record), `test/test_protocol.py`.
 - **M23-6**: 306 tests green; all 24 demos PASS; release v2.3.0 tagged.
   M24 prompt chain (the operator console) written to `prompts/m24/`.
 - **Acceptance:** 306 tests green; all demos PASS.
+
+## Milestone 24 close-out — the operator console (v2.4.0)
+
+- **M24-0**: `src/harness_cli.py` — one `harness` entrypoint for the
+  whole OS with subcommands, a global `--json` mode, and the exit-code
+  contract (0 ok, 1 usage, 2 failure). `src/cli.py` stays importable for
+  compatibility.
+- **M24-1**: `harness init` — config file (model env, budgets, quiet
+  hours), runs directory, sample workflow manifest registered into the
+  registry, and a first daily schedule; idempotent (reports `exists`,
+  changes nothing without `--force`).
+- **M24-2**: run operations — `run submit` (capability flags,
+  steps files, unattended marker), `run status`/`run list` reading
+  sched.completed from the system journal; the approval queue as
+  `approvals list` / `approvals decide --approve|--reject`, journaling
+  `decision.human`.
+- **M24-3**: observability — `journal verify` (exit 2 on a broken
+  chain), `journal tail`, `doctor` (stdout narration captured so --json
+  stays clean), `metrics`, `dashboard`.
+- **M24-4**: operations — `serve` (port/grants/auth-token),
+  `schedule add|ls|rm`, `watch` (WatchLoop; `--once` and `--now` for
+  anchored ticks), `backup`/`restore`.
+- **Findings fixed**: `run status/list` read a lazily-opened system
+  journal (empty until opened) — the CLI now opens and re-reads from
+  disk; `harness backup` snapshot an idle project before its system
+  journal existed (lazy O_CREAT) — the CLI ensures the file exists, and
+  backup_namespace no longer walks its own backups directory into the
+  snapshot; `dashboard` now uses the dict-valued auto.improvement_
+  dashboard.
+- **M24-5**: `demo/operator_demo.py` — a day-1 workflow driven entirely
+  through the CLI: init, submit/status/list, approval decided from the
+  terminal (journaled), verify/doctor/metrics/dashboard, a schedule
+  fired by one watch tick, and a corrupt→restore→verify-green cycle,
+  asserting exit codes and --json payloads throughout.
+- **M24-6**: README quickstart rewritten around the harness CLI;
+  `docs/CAPABILITIES.md` gains the operator section; 317 tests green;
+  all 25 demos PASS; release v2.4.0 tagged. M25 prompt chain (the
+  governance pack) written to `prompts/m25/`.
+- **Acceptance:** 317 tests green; all demos PASS.

@@ -29,7 +29,8 @@ def backup_namespace(src: str, dest_parent: str) -> dict:
         bdir = f"{bdir}-{n}"
     entries = []
     for root, dirs, files in os.walk(src):
-        dirs[:] = [d for d in dirs if d != "__pycache__"]
+        # never back up the backups directory into itself
+        dirs[:] = [d for d in dirs if d not in ("__pycache__", "backups")]
         for name in files:
             if name in EXCLUDED:
                 continue

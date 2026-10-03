@@ -151,3 +151,13 @@ lives, and how to see it working. The grand integration
 | Durable waiting: `run.wait` parks; events resume across restarts | `agent.py`, `scheduler.py` | `run.parked` + `run.resumed` |
 | Unattended guards: fail-closed asks, `ask_preapproved`, quiet hours | `monitor.py`, `schedules.py` | denials + skipped slots |
 | The WatchLoop: schedules + triggers + maintenance in one process | `watch.py` | all of the above |
+
+## The operator console (M24)
+
+| Capability | Module | Notes |
+|---|---|---|
+| One `harness` CLI, `--json` everywhere, exit codes 0/1/2 | `harness_cli.py` | thin surface over the kernel |
+| Project scaffolding (`init`): config, runs, sample workflow, first schedule | `harness_cli.py` | idempotent; `--force` rewrites |
+| Run ops: submit/status/list; approvals list/decide | `harness_cli.py` | decisions journaled |
+| Observability: journal verify/tail, doctor, metrics, dashboard | `harness_cli.py` | verify exits 2 on chain break |
+| Ops: serve, schedule add/ls/rm, watch (`--once`, `--now`), backup/restore | `harness_cli.py` | watch drives the M23 loop |
