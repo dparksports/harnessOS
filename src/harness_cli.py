@@ -154,6 +154,9 @@ def cmd_run_submit(args):
     spec = RunSpec(goal=args.goal, run_id=run_id, capabilities=caps,
                    model=model, steps=steps,
                    max_total_tokens=args.max_tokens)
+    if args.ask_on:
+        spec.capabilities["ask_on"] = {
+            "intents": [k.strip() for k in args.ask_on.split(",") if k]}
     mgr.submit(spec)
     outcomes = mgr.run_all()
     rid = spec.run_id
@@ -368,7 +371,92 @@ def cmd_restore(args):
     return restore_namespace(args.backup, _runs_dir(args))
 
 
-# -- wiring ----------------------------------------------------------------
+# -- readable OS (M27) ----------------------------------------------------
+
+def _run_records(args, run_id):
+    jp = os.path.join(_runs_dir(args), run_id, "journal.jsonl")
+    if not os.path.isfile(jp):
+        raise UsageError(f"no run {run_id!r}")
+    with open(jp) as f:
+        return [json.loads(line) for line in f if line.strip()]
+
+
+def cmd_story(args):
+    from story import render_story
+    records = _run_records(args, args.run)
+    lines = render_story(records, args.run)
+    if not lines:
+        raise UsageError(f"no story for run {args.run!r}")
+    return {"run_id": args.run, "story": lines}
+
+
+def cmd_receipt(args):
+    from story import render_receipt, receipt_text
+    records = _run_records(args, args.run)
+    receipt = render_receipt(records, args.run)
+    receipt["text"] = receipt_text(receipt)
+    return receipt
+
+
+def cmd_explain(args):
+    from policy import explain_decision
+    from story import sentence
+    records = _run_records(args, args.run)
+    why = explain_decision(records, args.run, args.intent,
+                           registry=_manager(args).registry)
+    if why is None:
+        raise UsageError(f"no decision for {args.intent!r} in "
+                         f"run {args.run!r}")
+    why["sentence"] = sentence(why)
+    return why
+
+
+def cmd_report(args):
+    from story import render_receipt
+    rows = _completed(args, last=args.last)
+    runs = {"finished": 0, "failed": 0, "parked": 0, "waiting": 0}
+    tokens_in = tokens_out = 0
+    cost = 0.0
+    for row in rows:
+        runs[row["outcome"]] = runs.get(row["outcome"], 0) + 1
+        tokens_in += int(row.get("tokens_in") or 0)
+        tokens_out += int(row.get("tokens_out") or 0)
+    refusals = []
+    approvals = 0
+    mgr = _manager(args)
+    mgr.sysj.open()
+    mgr.sysj.reload()
+    approvals = sum(1 for r in mgr.sysj.records
+                    if r["type"] == "decision.human")
+    runs_root = _runs_dir(args)
+    for name in sorted(os.listdir(runs_root)):
+        jp = os.path.join(runs_root, name, "journal.jsonl")
+        if not os.path.isfile(jp):
+            continue
+        with open(jp) as f:
+            recs = [json.loads(line) for line in f if line.strip()]
+        for rec in recs:
+            if rec["type"] == "intent.denied":
+                refusals.append({"run": name,
+                                 "reason": rec["payload"].get("reason")})
+            elif rec["type"] == "model.turn":
+                usage = rec["payload"].get("usage") or {}
+                cost += float(usage.get("cost_usd") or 0.0)
+    from doctor import run_doctor
+    import io
+    import contextlib
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        findings = run_doctor(runs_root)
+    seal = ("all journals verified" if not findings
+            else f"{len(findings)} journal problem(s)")
+    return {"runs": runs, "refusals": refusals, "approvals": approvals,
+            "tokens": {"in": tokens_in, "out": tokens_out},
+            "cost_usd": round(cost, 6), "seal": seal,
+            "findings": findings}
+
+
+
 
 def build_parser():
     p = argparse.ArgumentParser(prog="harness",
@@ -394,6 +482,8 @@ def build_parser():
                                    "'fixture:<url>' for tests")
     s.add_argument("--run-id")
     s.add_argument("--max-tokens", type=int, default=None)
+    s.add_argument("--ask-on", help="comma-separated intent kinds that "
+                                    "require human approval")
     s.add_argument("--unattended", action="store_true")
     s.set_defaults(fn=cmd_run_submit)
     s = runsub.add_parser("status")
@@ -426,6 +516,20 @@ def build_parser():
     sub.add_parser("doctor").set_defaults(fn=cmd_doctor)
     sub.add_parser("metrics").set_defaults(fn=cmd_metrics)
     sub.add_parser("dashboard").set_defaults(fn=cmd_dashboard)
+
+    sp = sub.add_parser("story")
+    sp.add_argument("run")
+    sp.set_defaults(fn=cmd_story)
+    sp = sub.add_parser("receipt")
+    sp.add_argument("run")
+    sp.set_defaults(fn=cmd_receipt)
+    sp = sub.add_parser("explain")
+    sp.add_argument("run")
+    sp.add_argument("intent")
+    sp.set_defaults(fn=cmd_explain)
+    sp = sub.add_parser("report")
+    sp.add_argument("--last", type=int, default=100)
+    sp.set_defaults(fn=cmd_report)
 
     sp = sub.add_parser("serve")
     sp.add_argument("workflow")

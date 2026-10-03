@@ -647,3 +647,38 @@ validate_record), `test/test_protocol.py`.
   written to `prompts/m27/`.
 - **Acceptance:** 339 tests green; all demos PASS; certification
   harness CERTIFIED (simulated).
+
+## Milestone 27 close-out — the readable OS (v2.7.0)
+
+- **M27-0**: `src/story.py` — `render_story` turns any run's journal
+  into a chronological plain-language narrative (hired, thought, wanted
+  to, allowed/refused and why, did it, asked a human, parked, resumed
+  from the logbook, finished); `render_receipt` produces the trust
+  receipt (actions, refusals, human approvals, tokens and spend, and
+  the seal statement from a live chain verification).
+- **M27-1**: `sentence(why)` — one honest sentence per decision,
+  naming the true source: a policy rule (with its reason), a human
+  approval or rejection, a missing permission, a sandbox escape, an
+  unattended fail-closed refusal, or a quarantine. No jargon crosses
+  the module boundary.
+- **M27-2**: the readable CLI — `harness story <run>`,
+  `harness receipt <run>`, `harness explain <run> <intent>` (returns
+  the why plus its sentence), all `--json`-capable with the exit-code
+  contract.
+- **M27-3**: `harness report` — the project digest: runs by outcome,
+  every refusal with its reason, human approvals, total spend, and the
+  seal statement (doctor over all journals).
+- **Findings fixed**: non-list capability grants (`allow_commands=true`)
+  crashed the monitor's membership checks with TypeError — the monitor
+  now normalizes list capabilities (`_as_list`) and fails closed; the
+  CLI gained `--ask-on <kinds>` (the operator's checkpoint flag) and
+  `--model provider|fixture:<url>` wires through cleanly.
+- **M27-4**: `demo/story_demo.py` — the five-moment story narrated
+  entirely from real journal records: hired, the locked door, the
+  manager (ask posted, answered from the terminal, admitted as
+  human-approved), the outage (parked; the journaled spec resumes it
+  with no caller input), and the report — ending with the trust
+  receipt; `--handout` writes TRUST-RECEIPT.md.
+- **M27-5**: 351 tests green; all 28 demos PASS; release v2.7.0 tagged.
+  M28 prompt chain (the fleet OS) written to `prompts/m28/`.
+- **Acceptance:** 351 tests green; all demos PASS.

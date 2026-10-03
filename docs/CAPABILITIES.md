@@ -171,3 +171,14 @@ lives, and how to see it working. The grand integration
 | Self-testing packs: vectors gate publication | `policy.py`, `registry.py` | refusing ValueError |
 | Journal-driven WHY: `explain_decision` | `policy.py` | reconstructed from intent.proposed/denied + run.started |
 | Version diffing; checksum-verified, vector-validated travel bridge | `policy.py` | install refusals on the record |
+
+## The readable OS (M27)
+
+| Capability | Module | Notes |
+|---|---|---|
+| Run journals as plain-language stories | `story.py` | `render_story` |
+| Trust receipts: actions, refusals, approvals, spend, seal | `story.py` | `render_receipt` |
+| One-sentence honest decisions (policy/human/permission/sandbox/quarantine) | `story.py` | `sentence(why)` |
+| `harness story / receipt / explain` | `harness_cli.py` | `--json` + exit codes |
+| `harness report`: the auditable project digest | `harness_cli.py` | seal statement included |
+| Monitor normalizes list capabilities (fail closed) | `monitor.py` | `_as_list` |

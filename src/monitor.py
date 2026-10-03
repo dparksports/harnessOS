@@ -69,7 +69,7 @@ def _fetch_decision(intent: dict, caps: dict) -> dict:
             or lowered.endswith(".local")
 
     explicitly_allowed = False
-    for entry in caps.get("allow_domains") or []:
+    for entry in _as_list(caps.get("allow_domains")):
         entry = str(entry)
         ehost, _, eport = entry.partition(":")
         if ehost != host:
@@ -86,6 +86,12 @@ def _fetch_decision(intent: dict, caps: dict) -> dict:
     return _admit(f"domain:{host}:{port}", f"{host}:{port} matches allow_domains")
 
 
+def _as_list(value):
+    """List capabilities must be lists; anything else (bools, strings)
+    is treated as "not granted" — fail closed instead of crashing."""
+    return value if isinstance(value, list) else []
+
+
 def _spawn_decision(intent: dict, caps: dict) -> dict:
     if not caps.get("allow_spawn"):
         return _deny("spawn not granted")
@@ -93,8 +99,8 @@ def _spawn_decision(intent: dict, caps: dict) -> dict:
     if not isinstance(child, dict):
         return _deny("spawn_run requires a child_capabilities object")
     for list_key in ("allow_commands", "allow_read_paths", "allow_domains"):
-        parent_list = caps.get(list_key) or []
-        child_list = child.get(list_key) or []
+        parent_list = _as_list(caps.get(list_key))
+        child_list = _as_list(child.get(list_key))
         if not set(child_list) <= set(parent_list):
             return _deny("capability escalation denied")
     if child.get("allow_spawn"):
@@ -175,7 +181,7 @@ def _decide_raw(intent: dict, capabilities: dict) -> dict:
                 not all(isinstance(a, str) for a in argv):
             return _deny("run_command requires a non-empty argv of strings")
         program = argv[0]
-        if program in (caps.get("allow_commands") or []):
+        if program in _as_list(caps.get("allow_commands")):
             return _admit(f"command:{program}",
                           f"program {program!r} in allow_commands")
         return _deny(f"program {program!r} not in allow_commands")
@@ -254,7 +260,7 @@ def _decide_raw(intent: dict, capabilities: dict) -> dict:
 
     if kind == "skill.run":
         skill_name = intent.get("skill_name")
-        if skill_name not in (caps.get("allow_skills") or []):
+        if skill_name not in _as_list(caps.get("allow_skills")):
             return _deny(f"skill {skill_name!r} not in allow_skills")
         required = (caps.get("skill_required") or {}).get(skill_name)
         if required is None:
