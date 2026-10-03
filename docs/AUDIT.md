@@ -49,34 +49,36 @@ should be read before any production claim.
 | O8 | `assert_stable` unused in production | Kept as a tested public diagnostic; deliberately off the hot path — resume legitimately appends records, a production assert would false-positive |
 | M20-3 | Gate facts carry no `claim_id` | Registry-scoped facts are looked up by name; believe-pipe claim ids are a different trust namespace — unifying would blur two models |
 
-## Documented limitations (not defects — read before production claims)
+## Documented limitations (post-M26: closed items removed, rest re-justified)
 
-1. **No live external-vendor certification.** The provider client and
-   LLM judge's `live` modes are exercised only against local fixture
-   servers; `demo/living_demo.py` supports a real provider via env but
-   has not been run against one. An M22-style "certification run"
-   against a real vendor remains.
+Closed by M26 (commit to follow): journal-trigger downtime blindness
+(durable `trigger.cursor`); no provider model on the operator surface
+(`harness run submit --model provider|fixture:<url>`); parked-run resume
+needing caller-supplied specs (canned specs now ride in `run.started`);
+no crash-resume proof for provider-backed runs (the chaos matrix now
+covers them against a deterministic fixture). The vendor path is
+certified by `demo/certification.py` — CERTIFIED with journal evidence,
+or an explicit refusal naming the failed check.
+
+Remaining limitations, re-justified:
+
+1. **No live external-vendor certification run has been executed.** The
+   certification harness exists and certifies the simulated path; the
+   LIVE path needs only `HARNESSOS_BASE_URL`/`HARNESSOS_API_KEY` and one
+   run — it is an operational act, not missing engineering. Retry
+   semantics are intentionally unscriptable against a real vendor.
 2. **`model.merge` is a weighted linear soup** for 1-parameter linear
    models. TIES/DARE/tensor-level souping for real models is not
    implemented; the trainer seam is proven but tiny.
-3. **Journal triggers can miss records that arrive while the process is
-   down** (the watch cursor starts at the max seq present at registry
-   creation). File triggers and webhook ref idempotency do not have this
-   gap — they scan current state. A durable per-trigger cursor in the
-   ledger would close it.
-4. **Parked-run resume after a restart requires the caller to re-supply
-   the RunSpec** (models are not serialized into journals). This is the
-   documented contract; a model registry for durable specs would remove
-   it.
-5. **`harness run submit` does not expose the provider model directly** —
-   canned final steps or a steps file only. Provider wiring is env-level.
-6. **HTTP surface is plaintext localhost** with bearer auth; one workflow
-   per `serve()` process. TLS and multi-workflow routing deferred (M6-3).
-7. **Cron subset only**: `*`, `N`, `*/N` — no ranges (`1-5`), lists
+3. **HTTP surface is plaintext localhost** with bearer auth; one
+   workflow per `serve()` process. TLS and multi-workflow routing
+   deferred (M6-3).
+4. **Cron subset only**: `*`, `N`, `*/N` — no ranges (`1-5`), lists
    (`1,2`), seconds, or timezone support beyond UTC.
-8. **The chaos matrix proves resume for canned runs**; provider-backed
-   runs are not chaos-tested.
-9. **Security audit is self-audit** (`demo/security_audit.py`, 14
+5. **Registry read views are shallow copies** (waived O2 — contract
+   documented); `assert_stable` remains a tested diagnostic off the hot
+   path (waived O8); gate facts carry no `claim_id` (waived M20-3).
+6. **Security audit is self-audit** (`demo/security_audit.py`, 14
    boundaries) — not an external penetration test.
-10. **Multi-tenancy and distribution**: one process per project; the
-    WatchLoop is single-node; cross-node journal merge does not exist.
+7. **Single-node**: one WatchLoop per project; cross-node journal merge
+   does not exist (gossip federation is the current exchange model).

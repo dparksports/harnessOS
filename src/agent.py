@@ -55,9 +55,18 @@ class Agent:
                 # policy internals (underscore keys) stay out of the log
                 public_caps = {k: v for k, v in self.capabilities.items()
                                if not k.startswith("_")}
+                # M26-2: the spec rides in the journal, so a parked run
+                # can be reconstructed after a full restart (canned runs;
+                # provider runs record their model kind and still need
+                # the caller to re-supply the model)
                 self.journal.append(RUN_STARTED, {
                     "run_id": self.run_id, "goal": self.goal,
                     "capabilities": public_caps,
+                    "spec": {
+                        "steps": getattr(self.model, "steps", None),
+                        "model_kind": type(self.model).__name__,
+                        "max_total_tokens": self.max_total_tokens,
+                    },
                 })
             else:
                 # O4: at-least-once redelivery must be visible in the

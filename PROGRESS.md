@@ -617,3 +617,33 @@ validate_record), `test/test_protocol.py`.
 - **M25-6**: 334 tests green; all 26 demos PASS; release v2.5.0 tagged.
   M26 prompt chain (the certified OS) written to `prompts/m26/`.
 - **Acceptance:** 334 tests green; all demos PASS.
+
+## Milestone 26 close-out — the certified OS (v2.6.0)
+
+- **M26-0**: durable trigger cursors — the journal-trigger scan position
+  is persisted (`trigger.cursor`); a registry anchors its watch at its
+  trigger journal's birth and catches up on everything that arrived
+  while the process was down. Refs remain the per-fire idempotency.
+- **M26-1**: the provider model reaches the operator surface —
+  `harness run submit --model provider` (env-configured; a clear usage
+  error when env is absent) or `--model fixture:<url>`; provider cost
+  flows into the journaled usage.
+- **M26-2**: journaled run specs — `run.started` now carries the spec
+  (steps, model kind, token ceiling), so `resume_event` reconstructs a
+  parked canned run from the journal alone; provider-model runs record
+  their model kind and still need the caller (documented).
+- **M26-3**: chaos proofing for provider-backed runs — the chaos matrix
+  runs against a deterministic provider fixture (keyed on the context
+  the agent sends, stable across restarts); crash at EVERY sequence
+  position, resume, zero diverged.
+- **M26-4**: `demo/certification.py` — the certification harness: turn
+  + usage + cost, scripted transient retry (simulated mode), judge with
+  journaled mode, a governed provider run, park/resume; prints
+  CERTIFIED with journal evidence or explicitly REFUSES TO CERTIFY
+  naming the failed check (exit 2). Simulated mode: CERTIFIED.
+- **M26-5**: `docs/AUDIT.md` limitations register rewritten — four items
+  closed by engineering, the rest re-justified; 339 tests green; all 27
+  demos PASS; release v2.6.0 tagged. M27 prompt chain (the readable OS)
+  written to `prompts/m27/`.
+- **Acceptance:** 339 tests green; all demos PASS; certification
+  harness CERTIFIED (simulated).

@@ -24,14 +24,20 @@ class TriggerRegistry:
         os.makedirs(runs_dir, exist_ok=True)
         self.journal = Ledger(self.path)
         self.manager = manager
-        # watch from NOW: only records appended after this registry was
-        # created fire journal triggers
+        # M26-0: the scan position is durable. A registry boots at the
+        # max seq it can see (first boot), then persists its cursor after
+        # every scan — records that arrive while the process is down are
+        # NEW relative to the persisted cursor and fire on the next start.
         self._last_journal_seq = -1
-        if manager is not None:
-            sysj = getattr(manager, "sysj", None)
-            if sysj is not None and sysj.records:
+        sysj = getattr(manager, "sysj", None) if manager is not None else None
+        if sysj is not None:
+            if sysj.records:
                 self._last_journal_seq = max(rec["seq"]
                                              for rec in sysj.records)
+            for rec in self._records():
+                if rec["type"] == "trigger.cursor" and \
+                        rec["payload"].get("cursor") is not None:
+                    self._last_journal_seq = rec["payload"]["cursor"]
 
     def _records(self):
         self.journal.open()  # idempotent; loads from disk
@@ -141,6 +147,12 @@ class TriggerRegistry:
                 if result:
                     fired.append(result)
             self._last_journal_seq = seq
+        if self.list():
+            # M26-0: persist the scan position whenever triggers are
+            # active — including an empty first scan, which anchors the
+            # watch at the registry's birth and lets downtime catch up
+            self.journal.append("trigger.cursor",
+                                {"cursor": self._last_journal_seq})
         return fired
 
     def check_files(self):

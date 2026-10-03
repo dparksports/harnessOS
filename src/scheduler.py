@@ -370,9 +370,9 @@ class RunManager:
 
     def resume_event(self, event: str, specs: dict = None) -> list:
         """M23-2: re-submit every parked run waiting on `event`. Specs
-        come from this manager's memory, or from the caller after a
-        restart (the journal remembers the parking; the caller supplies
-        the model). Does NOT drain — the caller runs the queue."""
+        come from this manager's memory, or the caller after a restart,
+        or — for canned runs (M26-2) — reconstructed from the spec that
+        the run itself journaled in run.started. Does NOT drain."""
         resumed = []
         for run_id, parked_event in self.parked_runs().items():
             if parked_event != event:
@@ -380,10 +380,35 @@ class RunManager:
             spec = (specs or {}).get(run_id) \
                 or self._parked_specs.get(run_id)
             if spec is None:
+                spec = self._spec_from_journal(run_id)
+            if spec is None:
                 continue
             self.submit(spec)
             resumed.append(run_id)
         return resumed
+
+    def _spec_from_journal(self, run_id):
+        """M26-2: rebuild a canned RunSpec from the journaled spec."""
+        import json
+        jp = os.path.join(self.runs_dir, run_id, "journal.jsonl")
+        if not os.path.isfile(jp):
+            return None
+        started = None
+        with open(jp) as f:
+            for line in f:
+                if not line.strip():
+                    continue
+                rec = json.loads(line)
+                if rec["type"] == "run.started":
+                    started = rec["payload"]
+        if not started or not (started.get("spec") or {}).get("steps"):
+            return None  # provider-model runs need the caller's model
+        from model import CannedModel
+        spec_payload = started["spec"]
+        return RunSpec(goal=started["goal"], run_id=run_id,
+                       capabilities=started.get("capabilities") or {},
+                       model=CannedModel(spec_payload["steps"]),
+                       max_total_tokens=spec_payload.get("max_total_tokens"))
 
     def run_workflow(self, manifest_name, params, parent_run_id="workflow",
                      caller_capabilities=None) -> str:

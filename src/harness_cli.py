@@ -118,6 +118,29 @@ def cmd_init(args):
 
 # -- run operations ------------------------------------------------------
 
+def _model_from(args):
+    """M26-1: `--model provider` builds the real provider from env
+    (HARNESSOS_BASE_URL / HARNESSOS_API_KEY / HARNESSOS_MODEL);
+    `--model fixture:<url>` aims at a local fixture server for tests."""
+    if not args.model:
+        return None
+    if args.model == "provider":
+        from model import OpenAICompatModel
+        try:
+            return OpenAICompatModel.from_env()
+        except ValueError as e:
+            raise UsageError(f"provider model unavailable: {e}")
+    if args.model.startswith("fixture:"):
+        from model import OpenAICompatModel
+        return OpenAICompatModel(base_url=args.model[len("fixture:"):],
+                                 api_key="sk-fixture-not-a-secret",
+                                 model_name="fixture-model",
+                                 pricing={"input_per_1k": 0.5,
+                                          "output_per_1k": 1.5})
+    raise UsageError(f"unknown --model {args.model!r} "
+                     "(use 'provider' or 'fixture:<url>')")
+
+
 def cmd_run_submit(args):
     mgr = _manager(args)
     from scheduler import RunSpec
@@ -126,8 +149,10 @@ def cmd_run_submit(args):
     if args.unattended:
         caps["unattended"] = True
     run_id = args.run_id
+    model = _model_from(args)
+    steps = _steps_from(args.steps_file, args.goal) if not model else None
     spec = RunSpec(goal=args.goal, run_id=run_id, capabilities=caps,
-                   steps=_steps_from(args.steps_file, args.goal),
+                   model=model, steps=steps,
                    max_total_tokens=args.max_tokens)
     mgr.submit(spec)
     outcomes = mgr.run_all()
@@ -365,6 +390,8 @@ def build_parser():
     s.add_argument("--cap", action="append", default=[],
                    help="capability key=value (lists comma-separated)")
     s.add_argument("--steps-file")
+    s.add_argument("--model", help="'provider' (env-configured) or "
+                                   "'fixture:<url>' for tests")
     s.add_argument("--run-id")
     s.add_argument("--max-tokens", type=int, default=None)
     s.add_argument("--unattended", action="store_true")
