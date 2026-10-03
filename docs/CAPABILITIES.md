@@ -140,3 +140,14 @@ lives, and how to see it working. The grand integration
 | Model merging through the real gate pipeline | `effector.py` | merged model gate status |
 | Env-only credentials; secret-shaped strings redacted on write | `model.py`, `protocol.py`, `ledger.py` | `[REDACTED]` payloads |
 | Dual-mode live demo (real provider vs fixture) | `demo/living_demo.py` | — |
+
+## The always-on OS (M23)
+
+| Capability | Module | Journal evidence |
+|---|---|---|
+| Cron-style schedules as ledger records | `schedules.py` | `schedule.created/fired/deleted` |
+| Capabilities frozen at schedule creation; slot idempotency | `schedules.py` | fired runs' caps |
+| Journal/file/webhook triggers, idempotent per ref | `triggers.py` | `trigger.created/fired` |
+| Durable waiting: `run.wait` parks; events resume across restarts | `agent.py`, `scheduler.py` | `run.parked` + `run.resumed` |
+| Unattended guards: fail-closed asks, `ask_preapproved`, quiet hours | `monitor.py`, `schedules.py` | denials + skipped slots |
+| The WatchLoop: schedules + triggers + maintenance in one process | `watch.py` | all of the above |

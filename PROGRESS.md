@@ -512,3 +512,37 @@ validate_record), `test/test_protocol.py`.
 - **M22-6**: 290 tests green; all 23 demos PASS; release v2.2.0 tagged.
   M23 prompt chain (the always-on OS) written to `prompts/m23/`.
 - **Acceptance:** 290 tests green; all demos PASS.
+
+## Milestone 23 close-out — the always-on OS (v2.3.0)
+
+- **M23-0**: `src/schedules.py` — cron-style schedules (five fields,
+  `*`/`N`/`*/N` subset, standard cron day rule) as ledger records:
+  `schedule.created`, `schedule.fired`, `schedule.deleted` in their own
+  verifiable journal. The ScheduleRunner fires due slots as regular
+  governed runs; a schedule can never exceed the capabilities recorded
+  at creation; fired slots are idempotent; the M23 prompt chain's
+  quiet-hours window is enforced and skipped slots are journaled.
+- **M23-1**: `src/triggers.py` — journal, file, and webhook triggers
+  (`trigger.created`, `trigger.fired`), idempotent per external ref
+  across restarts; actions either start a governed run or fire a named
+  event; journal triggers watch from registry creation, not history.
+- **M23-2**: durable waiting — the `run.wait` intent parks a run
+  (`run.parked`); parking survives a full process restart because
+  `parked_runs()` reads the journals; the event's firing re-submits the
+  run (in-memory spec, or caller-supplied after a restart) and the
+  resume is journaled under M21-4 redelivery semantics.
+- **M23-3**: unattended guards — the monitor fails closed when an
+  unattended run asks (deny with a journaled reason) unless the intent
+  kind is in `ask_preapproved`; quiet hours suppress firing entirely
+  (journaled, not lost — the slot still fires after the window).
+- **M23-4**: `src/watch.py` — the WatchLoop: one long-running process
+  whose tick fires due schedules, checks triggers, drains runs, and
+  periodically runs the maintenance cycle; clean stop(); restart-safe
+  because all state is the ledger.
+- **M23-5**: `demo/overnight_demo.py` — schedule fires unattended, a
+  file drop wakes a run, a parked run survives destroying the loop and
+  rebuilding it (resume journaled), and an unattended ask is denied on
+  the record.
+- **M23-6**: 306 tests green; all 24 demos PASS; release v2.3.0 tagged.
+  M24 prompt chain (the operator console) written to `prompts/m24/`.
+- **Acceptance:** 306 tests green; all demos PASS.

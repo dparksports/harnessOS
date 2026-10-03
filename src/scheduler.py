@@ -103,6 +103,7 @@ class RunManager:
         self._lock = threading.Lock()
         self._id_lock = threading.Lock()
         self._allocated_run_ids = set()
+        self._parked_specs = {}  # run_id -> spec (M23-2 in-memory resume)
         self._counter = 0
         self._queue = []
         self._sysj_open = False
@@ -323,6 +324,51 @@ class RunManager:
                     caps.pop(payload.get("capability_key"), None)
         return caps
 
+    def parked_runs(self) -> dict:
+        """M23-2: {run_id: event} for runs whose latest lifecycle record
+        is a run.parked with no finish or resume after it. Derived from
+        the journals on disk — durable across restarts."""
+        import json
+        out = {}
+        for name in sorted(os.listdir(self.runs_dir)):
+            jp = os.path.join(self.runs_dir, name, "journal.jsonl")
+            if not os.path.isfile(jp):
+                continue
+            event = None
+            parked = False
+            with open(jp) as f:
+                for line in f:
+                    if not line.strip():
+                        continue
+                    rec = json.loads(line)
+                    rtype = rec["type"]
+                    if rtype == "run.parked":
+                        event = rec["payload"]["event"]
+                        parked = True
+                    elif rtype in ("run.finished", "run.resumed"):
+                        event = None
+                        parked = False
+            if parked and event:
+                out[name] = event
+        return out
+
+    def resume_event(self, event: str, specs: dict = None) -> list:
+        """M23-2: re-submit every parked run waiting on `event`. Specs
+        come from this manager's memory, or from the caller after a
+        restart (the journal remembers the parking; the caller supplies
+        the model). Does NOT drain — the caller runs the queue."""
+        resumed = []
+        for run_id, parked_event in self.parked_runs().items():
+            if parked_event != event:
+                continue
+            spec = (specs or {}).get(run_id) \
+                or self._parked_specs.get(run_id)
+            if spec is None:
+                continue
+            self.submit(spec)
+            resumed.append(run_id)
+        return resumed
+
     def run_workflow(self, manifest_name, params, parent_run_id="workflow",
                      caller_capabilities=None) -> str:
         """M6-1 + M9-3: execute a registered manifest as a governed plan.
@@ -479,9 +525,16 @@ class RunManager:
             try:
                 finished = agent.run()
                 if isinstance(finished, dict) and finished.get("__waiting__"):
-                    answer = (f"waiting for approval: "
-                              f"{finished.get('intent_id')}")
-                    outcome = "waiting"
+                    if finished.get("parked"):
+                        # M23-2: the run parked itself on a named event;
+                        # keep its spec so the event can resume it
+                        answer = f"parked on event: {finished.get('event')}"
+                        outcome = "parked"
+                        self._parked_specs[spec.run_id] = spec
+                    else:
+                        answer = (f"waiting for approval: "
+                                  f"{finished.get('intent_id')}")
+                        outcome = "waiting"
                 else:
                     answer = finished["payload"]["answer"]
                     outcome = ("budget_exhausted" if "budget" in answer

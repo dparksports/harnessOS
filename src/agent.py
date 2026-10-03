@@ -18,7 +18,8 @@ from protocol import (
     AGENT_MESSAGE, CLAIM_OBSERVED, CLAIM_VERDICT, DECISION_HUMAN,
     EFFECT_EXECUTED, INTENT_ADMITTED, INTENT_ASKED, INTENT_DENIED,
     INTENT_PROPOSED, MODEL_TURN, NEGOTIATION_ACCEPTED, NEGOTIATION_REJECTED,
-    RUN_FINISHED, RUN_RESUMED, RUN_SPAWNED, RUN_STARTED, RUN_WAITING,
+    RUN_FINISHED, RUN_PARKED, RUN_RESUMED, RUN_SPAWNED, RUN_STARTED,
+    RUN_WAITING,
     claim_id as compute_claim_id,
 )
 
@@ -98,7 +99,7 @@ class Agent:
                     receipt = self._process_intent(response["intent"],
                                                    intent_id)
                     if receipt and receipt.get("__waiting__"):
-                        return {"__waiting__": True, "intent_id": intent_id}
+                        return receipt  # full marker: parking included
                 elif response.get("kind") == "final":
                     return self.journal.append(RUN_FINISHED, {
                         "run_id": self.run_id, "answer": response["answer"]})
@@ -107,8 +108,7 @@ class Agent:
                 receipt = self._process_intent(pending["intent"],
                                                pending["intent_id"])
                 if receipt and receipt.get("__waiting__"):
-                    return {"__waiting__": True,
-                            "intent_id": pending["intent_id"]}
+                    return receipt  # full marker: parking included
             elif state["admitted_not_executed"] is not None:
                 dangling = state["admitted_not_executed"]
                 receipt = self.effector.execute(dangling["intent"],
@@ -138,8 +138,7 @@ class Agent:
                         {"kind": "memory.recall", "query": self.goal},
                         f"recall-{index}")
                     if receipt and receipt.get("__waiting__"):
-                        return {"__waiting__": True,
-                                "intent_id": f"recall-{index}"}
+                        return receipt  # full marker: parking included
                     if receipt:
                         memory_hits = receipt.get("hits")
                 if index >= self.max_turns:
@@ -198,7 +197,7 @@ class Agent:
                     receipt = self._process_intent(response["intent"],
                                                    intent_id)
                     if receipt and receipt.get("__waiting__"):
-                        return {"__waiting__": True, "intent_id": intent_id}
+                        return receipt  # full marker: parking included
                     index += 1
                 elif response.get("kind") == "final":
                     return self.journal.append(RUN_FINISHED, {
@@ -272,6 +271,15 @@ class Agent:
             receipt = None
             if intent.get("kind") == "skill.run":
                 receipt = self._execute_skill(intent, intent_id)
+            elif intent.get("kind") == "run.wait":
+                # M23-2: park the run on a named event. The journal
+                # carries the parking; the event's firing resumes it,
+                # across restarts. Not an effect: nothing executed.
+                self.journal.append(RUN_PARKED, {
+                    "run_id": self.run_id, "intent_id": intent_id,
+                    "event": intent["event"]})
+                return {"__waiting__": True, "parked": True,
+                        "event": intent["event"], "intent_id": intent_id}
             elif intent.get("kind") in ("agent.negotiate", "agent.message"):
                 receipt = self.effector.execute(intent, intent_id,
                                                 run_id=self.run_id)
@@ -582,6 +590,13 @@ class Agent:
                 trailing_turn = None
             elif rtype == EFFECT_EXECUTED:
                 admitted_not_executed = None
+                trailing_turn = None
+            elif rtype == RUN_PARKED:
+                # M23-2: a parked run resolved its intent — the wait IS
+                # the effect. Resuming continues with the next turn; the
+                # wait intent must not re-execute.
+                admitted_not_executed = None
+                last_proposed = None
                 trailing_turn = None
             else:
                 trailing_turn = None

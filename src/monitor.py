@@ -104,12 +104,27 @@ def _spawn_decision(intent: dict, caps: dict) -> dict:
 
 def decide(intent: dict, capabilities: dict) -> dict:
     """Public monitor entry: pure decision + policy escalation to `ask` when
-    the run's `ask_on` policy lists this intent kind (M5-3)."""
+    the run's `ask_on` policy lists this intent kind (M5-3).
+
+    M23-3: unattended runs (schedules, triggers, events) cannot block on
+    the human queue — an `ask` either matches `ask_preapproved` intent
+    kinds and admits, or fails closed as a denial."""
     result = _decide_raw(intent, capabilities)
     ask_on = (capabilities or {}).get("ask_on") or {}
     if result["decision"] == "deny" \
             and intent.get("kind") in ask_on.get("intents", []):
-        return {"decision": "ask", "reason": result["reason"]}
+        result = {"decision": "ask", "reason": result["reason"]}
+    if result["decision"] == "ask":
+        if (capabilities or {}).get("unattended"):
+            if intent.get("kind") in \
+                    (capabilities.get("ask_preapproved") or []):
+                return {"decision": "admit",
+                        "grant": "pre-approved",
+                        "reason": "intent kind pre-approved for "
+                                  "unattended runs"}
+            return {"decision": "deny",
+                    "reason": "unattended run: ask cannot be answered "
+                              "(fail-closed)"}
     return result
 
 
@@ -244,6 +259,12 @@ def _decide_raw(intent: dict, capabilities: dict) -> dict:
         if not caps.get("allow_messages"):
             return _deny("messaging not granted")
         return _admit("message", "messaging granted")
+
+    if kind == "run.wait":
+        # M23-2: parking is benign — the run suspends itself on a named
+        # event; the event's firing is what resumes it
+        return _admit("run.wait",
+                      f"park on event {intent.get('event')!r}")
 
     if kind == "run.fork":
         if not caps.get("allow_fork"):

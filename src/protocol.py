@@ -65,6 +65,14 @@ NEGOTIATION_ACCEPTED = "negotiation.accepted"
 NEGOTIATION_REJECTED = "negotiation.rejected"
 AGENT_MESSAGE = "agent.message"
 
+# Time record types (M23): schedules, triggers, parked runs
+SCHEDULE_CREATED = "schedule.created"
+SCHEDULE_FIRED = "schedule.fired"
+SCHEDULE_DELETED = "schedule.deleted"
+TRIGGER_CREATED = "trigger.created"
+TRIGGER_FIRED = "trigger.fired"
+RUN_PARKED = "run.parked"
+
 RECORD_TYPES = frozenset({
     RUN_STARTED, RUN_RESUMED, RUN_SPAWNED, MODEL_TURN,
     INTENT_PROPOSED, INTENT_ADMITTED, INTENT_DENIED,
@@ -77,6 +85,8 @@ RECORD_TYPES = frozenset({
     JOURNAL_SNAPSHOT, JOURNAL_MIGRATED, SCHED_PREEMPTED,
     NEGOTIATION_PROPOSED, NEGOTIATION_ACCEPTED, NEGOTIATION_REJECTED,
     AGENT_MESSAGE,
+    SCHEDULE_CREATED, SCHEDULE_FIRED, SCHEDULE_DELETED,
+    TRIGGER_CREATED, TRIGGER_FIRED, RUN_PARKED,
 })
 
 
@@ -93,6 +103,7 @@ INTENT_KINDS = frozenset({
     "spawn_run", "train.start", "train.finetune", "eval.run", "model.infer",
     "model.route", "memory.recall", "skill.run", "run.fork",
     "package.install", "model.merge", "agent.negotiate", "agent.message",
+    "run.wait",
 })
 
 
@@ -170,6 +181,9 @@ def validate_intent(intent) -> None:
         for field in ("target_agent", "message"):
             if not isinstance(intent.get(field), str) or not intent.get(field):
                 raise ValueError(f"agent.message requires {field}")
+    if kind == "run.wait":
+        if not isinstance(intent.get("event"), str) or not intent.get("event"):
+            raise ValueError("run.wait requires a non-empty event name")
     if kind == "model.merge":
         for field in ("base_name", "merged_name", "suite_name"):
             if not isinstance(intent.get(field), str) or not intent.get(field):
