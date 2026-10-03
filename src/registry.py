@@ -19,6 +19,7 @@ ARTIFACT_KINDS = frozenset({
     "dataset", "arch_spec", "model", "adapter", "eval_suite", "eval_report",
     "router", "checkpoint", "skill", "fact", "rejected-claim", "workflow",
     "skill_package", "turn_cache", "model_policy", "workflow_cache",
+    "policy",
 })
 
 
@@ -118,6 +119,11 @@ class Registry:
                  parents=None, gate=None) -> dict:
         if kind not in ARTIFACT_KINDS:
             raise ValueError(f"unknown artifact kind: {kind!r}")
+        if kind == "policy":
+            # M25-2: a policy pack proves itself at birth — publication
+            # runs the pack's own test vectors and refuses a failing pack
+            from policy import validate_pack
+            validate_pack(content)
         self._validate_gate(kind, content, gate)
         with self._lock:
             self._ensure_open()

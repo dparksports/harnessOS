@@ -51,9 +51,13 @@ class Agent:
                 return state["finished"]
 
             if state["started"] is None:
+                # journal the public capability view only — injected
+                # policy internals (underscore keys) stay out of the log
+                public_caps = {k: v for k, v in self.capabilities.items()
+                               if not k.startswith("_")}
                 self.journal.append(RUN_STARTED, {
                     "run_id": self.run_id, "goal": self.goal,
-                    "capabilities": self.capabilities,
+                    "capabilities": public_caps,
                 })
             else:
                 # O4: at-least-once redelivery must be visible in the

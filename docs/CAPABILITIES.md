@@ -161,3 +161,13 @@ lives, and how to see it working. The grand integration
 | Run ops: submit/status/list; approvals list/decide | `harness_cli.py` | decisions journaled |
 | Observability: journal verify/tail, doctor, metrics, dashboard | `harness_cli.py` | verify exits 2 on chain break |
 | Ops: serve, schedule add/ls/rm, watch (`--once`, `--now`), backup/restore | `harness_cli.py` | watch drives the M23 loop |
+
+## The governance pack (M25)
+
+| Capability | Module | Journal evidence |
+|---|---|---|
+| Declarative policy rules as registry artifacts | `policy.py` | `registry.published` (kind `policy`) |
+| Pack denies/asks win; admits fall through (defense in depth) | `monitor.py`, `scheduler.py` | denials naming pack + rule |
+| Self-testing packs: vectors gate publication | `policy.py`, `registry.py` | refusing ValueError |
+| Journal-driven WHY: `explain_decision` | `policy.py` | reconstructed from intent.proposed/denied + run.started |
+| Version diffing; checksum-verified, vector-validated travel bridge | `policy.py` | install refusals on the record |

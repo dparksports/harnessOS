@@ -585,3 +585,35 @@ validate_record), `test/test_protocol.py`.
   all 25 demos PASS; release v2.4.0 tagged. M25 prompt chain (the
   governance pack) written to `prompts/m25/`.
 - **Acceptance:** 317 tests green; all demos PASS.
+
+## Milestone 25 close-out — the governance pack (v2.5.0)
+
+- **M25-0**: `src/policy.py` — declarative policy packs: rules
+  (match.kind + where predicates with equals/contains/startswith, first
+  match wins) evaluated by the pure `evaluate_policy`; packs are a new
+  `policy` registry artifact kind.
+- **M25-1**: monitor wiring — a run's `policy_pack` capability is
+  resolved by the scheduler boundary into injected rules (private
+  underscore keys); a pack `deny`/`ask` WINS with a reason that names
+  pack and rule, a pack `admit` falls through to the default checks
+  (defense in depth — a pack may never grant what capabilities do not);
+  unknown packs are ignored with a `policy_note` on the record. Policy
+  internals are stripped from `run.started` and from model-turn contexts.
+- **M25-2**: vector-gated publication — every pack carries test vectors
+  ({intent, expect}); `validate_pack` runs them at registration and
+  refuses a pack whose vectors fail ("an unproven pack cannot exist").
+- **M25-3**: `explain_decision(records, run_id, intent_id, registry)` —
+  reconstructs a decision from the journal: intent, outcome, capability
+  state, and the source (policy rule with its full content when
+  resolvable, or the monitor default).
+- **M25-4**: lifecycle — `diff_packs` (rule-level added/removed), and
+  the travel bridge: checksum-verified export/install that re-validates
+  vectors on arrival, so an unproven pack cannot cross projects.
+- **M25-5**: `demo/governance_demo.py` — publish (vectors pass), govern
+  (curl denied despite the capability grant, reason names pack+rule),
+  refuse (a lying pack never born), travel (checksum+vector-validated
+  install), explain (pack, rule, and capability state reconstructed
+  from the journal).
+- **M25-6**: 334 tests green; all 26 demos PASS; release v2.5.0 tagged.
+  M26 prompt chain (the certified OS) written to `prompts/m26/`.
+- **Acceptance:** 334 tests green; all demos PASS.

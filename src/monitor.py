@@ -106,9 +106,26 @@ def decide(intent: dict, capabilities: dict) -> dict:
     """Public monitor entry: pure decision + policy escalation to `ask` when
     the run's `ask_on` policy lists this intent kind (M5-3).
 
+    M25-1: a verified policy pack's rules are consulted first — a pack
+    `deny` or `ask` WINS (the reason names the pack and rule so explain
+    can reconstruct it from the journal); a pack `admit` falls through to
+    the default checks, because the pack may never grant what the
+    capabilities do not (defense in depth).
+
     M23-3: unattended runs (schedules, triggers, events) cannot block on
     the human queue — an `ask` either matches `ask_preapproved` intent
     kinds and admits, or fails closed as a denial."""
+    rules = (capabilities or {}).get("_policy_rules")
+    if rules:
+        pack_name = (capabilities or {}).get("policy_pack") or "?"
+        from policy import evaluate_policy
+        verdict = evaluate_policy(rules, intent)
+        if verdict["matched"] is not None and \
+                verdict["decision"] in ("deny", "ask"):
+            return {"decision": verdict["decision"],
+                    "reason": f"policy {pack_name!r} rule "
+                              f"{verdict['matched']}: {verdict['reason']}"
+                              .rstrip(": ")}
     result = _decide_raw(intent, capabilities)
     ask_on = (capabilities or {}).get("ask_on") or {}
     if result["decision"] == "deny" \

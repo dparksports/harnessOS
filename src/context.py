@@ -56,9 +56,11 @@ def build_context(records, goal: str, capabilities: dict,
     The believe pipe (M5): effects with a verified claim land in [FACTS];
     quarantined/rejected claims appear in [QUARANTINE] with their bytes
     withheld from the context entirely."""
+    public_caps = {k: v for k, v in (capabilities or {}).items()
+                   if not k.startswith("_")}  # policy internals stay out
     header = (f"[GOAL]\ngoal: {goal}\n"
               f"[CAPABILITIES]\ncapabilities: "
-              f"{json.dumps(capabilities, sort_keys=True)}\n")
+              f"{json.dumps(public_caps, sort_keys=True)}\n")
 
     # claim verdicts: intent_id -> {claim_id, source_ref, verdict}
     claims = {}

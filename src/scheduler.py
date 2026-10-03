@@ -324,6 +324,22 @@ class RunManager:
                     caps.pop(payload.get("capability_key"), None)
         return caps
 
+    def _inject_policy(self, capabilities: dict) -> dict:
+        """M25-1: resolve a run's `policy_pack` name into the pack's rules
+        (injected under private keys the pure monitor reads). Unverified
+        or unknown packs are ignored with a journaled note."""
+        pack_name = capabilities.get("policy_pack")
+        if not pack_name:
+            return capabilities
+        caps = dict(capabilities)
+        art = self.registry.by_name(pack_name)
+        if art is None or art["kind"] != "policy":
+            caps["policy_note"] = (f"policy pack {pack_name!r} unknown "
+                                   "or not a policy — defaults apply")
+            return caps
+        caps["_policy_rules"] = art["content"]["rules"]
+        return caps
+
     def parked_runs(self) -> dict:
         """M23-2: {run_id: event} for runs whose latest lifecycle record
         is a run.parked with no finish or resume after it. Derived from
@@ -514,7 +530,8 @@ class RunManager:
                 journal_path=os.path.join(run_dir, "journal.jsonl"),
                 run_id=spec.run_id,
                 goal=spec.goal,
-                capabilities=self._applied_capabilities(spec),
+                capabilities=self._inject_policy(
+                    self._applied_capabilities(spec)),
                 model=spec.model,
                 workspace=os.path.join(run_dir, "workspace"),
                 clock=spec.clock,
