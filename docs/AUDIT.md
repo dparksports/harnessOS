@@ -80,5 +80,6 @@ Remaining limitations, re-justified:
    path (waived O8); gate facts carry no `claim_id` (waived M20-3).
 6. **Security audit is self-audit** (`demo/security_audit.py`, 14
    boundaries) — not an external penetration test.
-7. **Single-node**: one WatchLoop per project; cross-node journal merge
-   does not exist (gossip federation is the current exchange model).
+7. **Fleet is coordination, not consensus**: nodes announce, merge
+   journals, and dispatch work (M28), but there is no cross-node
+   transaction or leader election; one WatchLoop per node.
