@@ -41,6 +41,27 @@ class Dispatcher:
         with open(path, "w") as f:
             json.dump({"job_id": job_id, "result": result}, f, sort_keys=True)
 
+    def requeue_stale(self) -> int:
+        """M37-3: a peer killed between claim and complete leaves its job
+        in claimed/ with no result — return every such job to pending so
+        a worker can finish it. Returns the number requeued."""
+        requeued = 0
+        for name in sorted(os.listdir(self.claimed)):
+            if not name.endswith(".json"):
+                continue
+            job_id = name[:-len(".json")]
+            if os.path.exists(os.path.join(self.results,
+                                           f"{job_id}.result.json")):
+                continue  # the work finished; nothing to redo
+            job_path = os.path.join(self.claimed, name)
+            with open(job_path) as f:
+                job = json.load(f)
+            os.remove(job_path)
+            with open(os.path.join(self.pending, name), "w") as f:
+                json.dump(job, f, sort_keys=True)
+            requeued += 1
+        return requeued
+
     def poll_result(self, job_id: str):
         path = os.path.join(self.results, f"{job_id}.result.json")
         if os.path.exists(path):

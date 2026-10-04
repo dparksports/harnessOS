@@ -964,3 +964,28 @@ one round ahead of implementation.
   tagged and pushed. M37 prompt chain (the recovery drill) to be
   designed next round.
 - **Acceptance:** 429 tests green; all demos PASS.
+
+## Milestone 37 close-out — the recovery drill (v3.7.0)
+
+- **M37-0**: `src/recovery.py` — component-level reconciliation derived
+  entirely from the ledger: a `schedule.fired` run_id with no
+  `sched.completed` is replayed with the schedule's recorded steps and
+  unattended caps; a `trigger.fired` run_id likewise from the trigger's
+  action; finished work is never replayed (idempotent).
+- **M37-1**: watch-loop crash drills — the loop killed after firing a
+  schedule and after firing a trigger; the rebuilt system replays each
+  exactly once (this closed a real gap: fired-but-undrained work was
+  previously lost with the manager's in-memory queue).
+- **M37-2**: the server crash drill — the connection dies mid-request,
+  the client sees an error, and the LEDGER holds the truth: the run
+  finished, and `run status` reports it after restart.
+- **M37-3**: peer crash drills — `Dispatcher.requeue_stale` returns
+  claimed-but-unfinished jobs to pending; a second worker finishes the
+  job; the home receipt is journaled exactly once; requeue is idempotent
+  once a result exists.
+- **M37-4**: `demo/recovery_drill.py` — four drills, four RECOVERED
+  verdicts, every kill leaving the ledger whole.
+- **M37-5**: 433 tests green; all 38 demos PASS; release **v3.7.0**
+  tagged and pushed. M38 prompt chain (the budget economy) designed
+  next.
+- **Acceptance:** 433 tests green; all demos PASS.

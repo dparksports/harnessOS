@@ -271,3 +271,12 @@ lives, and how to see it working. The grand integration
 | Inclusion proofs for any record | `merkle.py` | verify with 4 fields, nothing else |
 | Self-contained signed root manifests | `merkle.py` | `attestation` artifacts |
 | External verifier (stdlib-only, no OS imports) | `tools/verify_attestation.py` | auditor-ready |
+
+## The recovery drill (M37)
+
+| Capability | Module | Notes |
+|---|---|---|
+| Component-level reconciliation from the ledger | `recovery.py` | fired-but-unfinished replayed exactly once |
+| Dispatch claims survive dead peers | `dispatch.py` | `requeue_stale` |
+| Lost responses tell the truth via the ledger | `recovery.py` | no phantom outcomes |
+| The recovery drill demo | `demo/recovery_drill.py` | 4 kills, 4 recoveries |
