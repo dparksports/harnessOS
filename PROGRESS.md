@@ -936,3 +936,31 @@ one round ahead of implementation.
   tagged and pushed. M36 prompt chain (the attestation OS) written to
   `prompts/m36/`.
 - **Acceptance:** 421 tests green; all demos PASS.
+
+## Milestone 36 close-out — the attestation OS (v3.6.0)
+
+- **M36-0**: `src/merkle.py` — Merkle roots over journal segments:
+  record hashes as leaves in 1024-record blocks, one root per block;
+  the root manifest lists (block, root, leaves) plus the journal
+  fingerprint. Deterministic and pure.
+- **M36-1**: inclusion proofs — the sibling chain for any record;
+  `verify_inclusion` accepts or rejects with only the record hash, its
+  position, the siblings, and the block root. Tampered records always
+  fail.
+- **M36-2**: attestation manifests — `attest(journal, registry, key)`
+  registers an `attestation` artifact carrying the SELF-CONTAINED
+  signed manifest (manifest + HMAC signature in one document, so the
+  auditor receives exactly one file); `verify_attestation` checks the
+  signature and the fingerprint declares staleness.
+- **M36-3**: `tools/verify_attestation.py` — the external verifier:
+  standalone, stdlib-only, zero OS imports. It re-derives the record's
+  envelope hash, checks the Merkle inclusion proof, and validates the
+  manifest signature. An auditor's machine needs nothing but Python.
+- **M36-4**: `demo/attestation_demo.py` — attest 1200 records, verify
+  inclusion internally AND via the external verifier subprocess, then
+  prove the lies fail: a fabricated record dies on the envelope hash,
+  a forged manifest dies on the signature.
+- **M36-5**: 429 tests green; all 37 demos PASS; release **v3.6.0**
+  tagged and pushed. M37 prompt chain (the recovery drill) to be
+  designed next round.
+- **Acceptance:** 429 tests green; all demos PASS.

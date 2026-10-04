@@ -262,3 +262,12 @@ lives, and how to see it working. The grand integration
 | Derived indexes as fingerprint-stamped artifacts | `query.py` | stale indexes self-declare; fallback is exact |
 | `harness journal query` | `harness_cli.py` | index-accelerated |
 | Scale: 500k records, indexed queries ~100–240 ms | `demo/scale_query_demo.py` | results identical to linear |
+
+## The attestation OS (M36)
+
+| Capability | Module | Notes |
+|---|---|---|
+| Merkle roots over journal segments | `merkle.py` | 1024-record blocks |
+| Inclusion proofs for any record | `merkle.py` | verify with 4 fields, nothing else |
+| Self-contained signed root manifests | `merkle.py` | `attestation` artifacts |
+| External verifier (stdlib-only, no OS imports) | `tools/verify_attestation.py` | auditor-ready |
