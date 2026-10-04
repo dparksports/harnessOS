@@ -191,3 +191,14 @@ lives, and how to see it working. The grand integration
 | Fleet timeline: merged view, chains verified in place | `fleet.py` | `Fleet.merge()`; broken nodes poison loudly |
 | Cross-node dispatch: governed run on a peer, receipt home | `fleet.py` | ceiling ∩ peer grants; unattended fail-closed |
 | `harness fleet add/status/merge` | `harness_cli.py` | broken nodes reported, never hidden |
+
+## The assault-proof kernel (M29)
+
+| Capability | Module | Notes |
+|---|---|---|
+| Deterministic journal fuzzing: detected or repaired, never silent | `fuzz.py` | seeded, reproducible |
+| Monitor totality: a decision for every input shape | `monitor.py` | fail-closed on malformed |
+| Fail-closed path validation (traversal, encoding, length) | `monitor.py` | component whitelist |
+| Cross-writer append correctness (flock + size-triggered reload) | `ledger.py` | M29-3 kernel fix |
+| The soak: concurrent writers/readers/compaction conserved | `test_m29_assault.py` | 1200 records, 0 lost |
+| The gauntlet demo | `demo/assault.py` | one verdict |

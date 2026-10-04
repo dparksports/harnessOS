@@ -712,3 +712,41 @@ validate_record), `test/test_protocol.py`.
 - **M28-5**: 358 tests green; all 29 demos PASS; release v2.8.0 tagged.
   M29 prompt chain (the assault-proof kernel) written to `prompts/m29/`.
 - **Acceptance:** 358 tests green; all demos PASS.
+
+## Milestone 29 close-out — the assault-proof kernel (v2.9.0)
+
+- **M29-0**: `src/fuzz.py` — a deterministic journal fuzzer (byte flips,
+  truncations, deletions, duplications, splices, garbage and forged
+  records). The invariant: every mutation is DETECTED (verify/load
+  error) or REPAIRED (torn tail truncated); silent acceptance of a
+  corrupted chain is the one forbidden outcome. 300 seeded mutations:
+  253 detected, 47 repaired, 0 breaches.
+- **M29-1**: monitor totality — seeded property tests threw 1000
+  mutated intents and capability shapes at `decide`; the monitor is now
+  total: non-object intents/capabilities are denied explicitly, and a
+  last-resort guard converts any unexpected exception into a fail-closed
+  denial. The pure function cannot be crashed.
+- **M29-2**: the boundary gauntlet — `_path_error` hardened: backslash
+  normalization, component whitelist (traversal, percent-encoding,
+  unicode look-alikes, tildes, null bytes, absolute and UNC paths all
+  denied), a 512-char length cap. Shell metacharacters in argv remain
+  data (argv exec, no shell). Oversized content stays contained;
+  oversized paths are denied. The effector's raw-escape error receipt
+  is pinned by test.
+- **M29-3**: the soak — and a REAL kernel find: concurrent Ledger
+  instances computed `seq` from their own in-memory views and collided
+  on disk (`bad seq numbering at 2: got 1`). `Ledger.append` now takes
+  a cross-process advisory lock, re-derives seq/prev from disk whenever
+  the file size shows another writer extended it, and releases —
+  single-writer latency unchanged (no reload in the happy path). The
+  soak: 4 writers × 300 appends + 2 continuous readers + a compaction
+  cycle: 1200 records, none lost, archive and live chains verified,
+  record count conserved (snapshot bridge accounted).
+- **M29-4**: `demo/assault.py` — the gauntlet: 200 mutations, 400
+  malformed shapes, 9 hostile paths, 800 concurrent appends; the kernel
+  held every line.
+- **M29-5**: 367 tests green; all 30 demos PASS; release v2.9.0 tagged.
+  M30 prompt chain (the shipped OS) written to `prompts/m30/`.
+- **Acceptance:** 367 tests green; all demos PASS; the fuzzer found no
+  silent corruption; the soak found and fixed the multi-writer seq
+  collision.

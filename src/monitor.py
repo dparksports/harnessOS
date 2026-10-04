@@ -22,13 +22,26 @@ def _admit(capability: str, reason: str) -> dict:
     return {"decision": "admit", "capability": capability, "reason": reason}
 
 
+_SAFE_COMPONENT = __import__("re").compile(r"^[A-Za-z0-9._@ +{}\[\]-]+$")
+
+
 def _path_error(path) -> str:
+    """M29-2: fail-closed path validation. After backslash
+    normalization, every component must be a plain safe name — traversal,
+    absolute paths, percent-encoding, unicode look-alikes, null bytes,
+    tildes, and oversized paths are all denied. Containment is also
+    enforced by the effector; this is the second lock on the same door."""
     if not isinstance(path, str) or not path:
         return "requires a non-empty path"
+    if len(path) > 512:
+        return "path too long"
     if path.startswith("/"):
         return "absolute path"
-    if ".." in path.split("/"):
-        return "path traversal ('..') not allowed"
+    for part in path.replace("\\", "/").split("/"):
+        if part in ("", ".", ".."):
+            return "path traversal or empty component not allowed"
+        if not _SAFE_COMPONENT.match(part):
+            return "unsafe characters in path component"
     return ""
 
 
@@ -120,7 +133,25 @@ def decide(intent: dict, capabilities: dict) -> dict:
 
     M23-3: unattended runs (schedules, triggers, events) cannot block on
     the human queue — an `ask` either matches `ask_preapproved` intent
-    kinds and admits, or fails closed as a denial."""
+    kinds and admits, or fails closed as a denial.
+
+    M29-1: the monitor is TOTAL — every input shape gets a decision,
+    never an exception. Malformed payloads fail closed."""
+    if not isinstance(intent, dict):
+        return {"decision": "deny",
+                "reason": "intent must be an object"}
+    if capabilities is not None and not isinstance(capabilities, dict):
+        return {"decision": "deny", "reason": "capabilities must be an "
+                                              "object"}
+    try:
+        return _decide(intent, capabilities)
+    except Exception as e:  # noqa: BLE001 — totality is the contract
+        return {"decision": "deny",
+                "reason": f"malformed intent rejected "
+                          f"({type(e).__name__})"}
+
+
+def _decide(intent: dict, capabilities: dict) -> dict:
     rules = (capabilities or {}).get("_policy_rules")
     if rules:
         pack_name = (capabilities or {}).get("policy_pack") or "?"

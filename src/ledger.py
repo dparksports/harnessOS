@@ -5,6 +5,7 @@ trailing line (crash mid-write) by truncating to the last good offset, then
 verifies the chain — an invalid journal is never appended to.
 """
 
+import fcntl
 import hashlib
 import json
 import os
@@ -56,6 +57,7 @@ class Ledger:
         self.clock = clock or wall_clock
         self.fd = None
         self.records = []
+        self._known_size = 0
         # Internal serialization: open/reload/append race each other when
         # several threads share one Ledger (lazy open from readers while a
         # writer appends). Without this, a concurrent _load duplicates or
@@ -107,22 +109,34 @@ class Ledger:
             # M22-4: secret-shaped strings are redacted on write, so the
             # journal — the system of record — can never hold a credential
             payload = redact(payload)
-            record = {
-                "v": PROTOCOL_VERSION,
-                "seq": len(self.records),
-                "ts": self.clock(),
-                "type": type,
-                "payload": payload,
-                "prev": self.records[-1]["hash"] if self.records
-                else GENESIS_PREV,
-            }
-            record["hash"] = record_hash(record)
-            line = json.dumps(record, sort_keys=True,
-                              separators=(",", ":"),
-                              ensure_ascii=False) + "\n"
-            os.write(self.fd, line.encode("utf-8"))
-            os.fsync(self.fd)
-            self.records.append(record)
+            # M29-3: cross-writer correctness. The advisory lock
+            # serializes appends across processes; the size check makes a
+            # stale in-memory view impossible — if anyone else extended
+            # the file, seq/prev are re-derived from disk first.
+            fcntl.flock(self.fd, fcntl.LOCK_EX)
+            try:
+                size = os.fstat(self.fd).st_size
+                if size != self._known_size:
+                    self._load()
+                record = {
+                    "v": PROTOCOL_VERSION,
+                    "seq": len(self.records),
+                    "ts": self.clock(),
+                    "type": type,
+                    "payload": payload,
+                    "prev": self.records[-1]["hash"] if self.records
+                    else GENESIS_PREV,
+                }
+                record["hash"] = record_hash(record)
+                line = json.dumps(record, sort_keys=True,
+                                  separators=(",", ":"),
+                                  ensure_ascii=False) + "\n"
+                os.write(self.fd, line.encode("utf-8"))
+                os.fsync(self.fd)
+                self.records.append(record)
+                self._known_size = os.fstat(self.fd).st_size
+            finally:
+                fcntl.flock(self.fd, fcntl.LOCK_UN)
         return record
 
     def _load(self) -> None:
@@ -131,6 +145,7 @@ class Ledger:
         converge on the same view instead of duplicating records."""
         self.records = []
         size = os.fstat(self.fd).st_size
+        self._known_size = size
         if size == 0:
             return
         os.lseek(self.fd, 0, os.SEEK_SET)  # reads always start at byte 0
@@ -152,6 +167,7 @@ class Ledger:
                     break
                 raise ChainError(f"corrupt journal line at offset {offset}")
             offset += len(line.encode("utf-8")) + 1
+        self._known_size = size
         verify_chain(self.records)
 
     @staticmethod
