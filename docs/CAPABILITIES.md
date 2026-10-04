@@ -244,3 +244,12 @@ lives, and how to see it working. The grand integration
 | Fleet-of-tokens bearer auth | `server.py` | string or set of tokens |
 | TLS wrapping + dev certificate helper | `server.py` | `generate_dev_cert` |
 | HMAC-signed webhooks with replay protection | `server.py` | signature = authentication |
+
+## The observatory (M34)
+
+| Capability | Module | Notes |
+|---|---|---|
+| Trace identity on causal links (spawn/dispatch/fork) | `agent.py`, `scheduler.py`, `fleet.py` | trace_id + cause_run_id, inherited at depth |
+| Causal tree reconstruction | `trace.py` | `TraceQuery.follow` |
+| `harness trace <run>` | `harness_cli.py` | outcomes, durations, spend per segment |
+| Per-segment attribution (latency, tokens, cost) | `trace.py` | tree totals |

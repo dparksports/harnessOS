@@ -27,8 +27,11 @@ from protocol import (
 class Agent:
     def __init__(self, journal_path, run_id, goal, capabilities, model,
                  workspace, clock=None, max_turns=20, max_total_tokens=None,
-                 read_roots=None, run_manager=None):
+                 read_roots=None, run_manager=None, trace_id=None):
         self.run_id = run_id
+        # M34-0: the causal root — a spawned/dispatched run inherits its
+        # parent's trace; a root run traces to itself
+        self.trace_id = trace_id or run_id
         self.goal = goal
         self.capabilities = capabilities
         self.model = model
@@ -62,6 +65,7 @@ class Agent:
                 self.journal.append(RUN_STARTED, {
                     "run_id": self.run_id, "goal": self.goal,
                     "capabilities": public_caps,
+                    "trace_id": self.trace_id,
                     "spec": {
                         "steps": getattr(self.model, "steps", None),
                         "model_kind": type(self.model).__name__,
@@ -222,6 +226,10 @@ class Agent:
         finally:
             self.journal.close()
 
+    def _trace_id(self) -> str:
+        """M34-0: the causal root of this run."""
+        return self.trace_id
+
     def _model_name(self) -> str:
         """Identity used for turn-cache keys."""
         return getattr(self.model, "model_name", None) or \
@@ -324,7 +332,9 @@ class Agent:
                 self.journal.append(RUN_SPAWNED, {
                     "run_id": self.run_id,
                     "child_run_id": receipt["child_run_id"],
-                    "child_goal": intent["child_goal"]})
+                    "child_goal": intent["child_goal"],
+                    "trace_id": self._trace_id(),
+                    "cause_run_id": self.run_id})
             return receipt
         self.journal.append(INTENT_DENIED, {
             "run_id": self.run_id, "intent_id": intent_id,

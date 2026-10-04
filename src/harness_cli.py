@@ -598,6 +598,16 @@ def cmd_agents_run(args):
     return {"run_id": spec.run_id,
             "outcome": outcomes.get(spec.run_id, "unknown"),
             "agent": args.name, "version": spec.agent_version}
+# -- observatory (M34) -----------------------------------------------------
+
+def cmd_trace(args):
+    from trace import TraceQuery
+    query = TraceQuery(_runs_dir(args))
+    tree = query.follow(args.run)
+    if tree is None or not tree["segments"]:
+        raise UsageError(f"no trace for run {args.run!r}")
+    tree["text"] = query.trace_text(tree)
+    return tree
 
 
 def build_parser():
@@ -738,6 +748,10 @@ def build_parser():
     s.add_argument("name")
     s.add_argument("--with", dest="with_", action="append", default=[])
     s.set_defaults(fn=cmd_agents_run)
+
+    sp = sub.add_parser("trace")
+    sp.add_argument("run")
+    sp.set_defaults(fn=cmd_trace)
 
     return p
 

@@ -132,7 +132,7 @@ class Fleet:
 
     def dispatch(self, runs_dir, peer_node_id, goal, steps,
                  capability_ceiling=None, job_id=None,
-                 min_reputation=None) -> str:
+                 min_reputation=None, trace_id=None) -> str:
         """Send a governed run to a peer. Only the goal, steps, and a
         capability CEILING travel — the peer executes under its own
         monitor with its own grants, capped by what was sent.
@@ -166,7 +166,8 @@ class Fleet:
         mgr = self._manager(runs_dir)
         mgr.sysj.open()
         mgr.sysj.append(DISPATCH_SENT, {
-            "job_id": job_id, "peer": peer_node_id, "goal": goal})
+            "job_id": job_id, "peer": peer_node_id, "goal": goal,
+            "trace_id": trace_id or job_id, "cause_run_id": "operator"})
         return job_id
 
     def _manager(self, runs_dir):
@@ -184,6 +185,10 @@ class Fleet:
         mgr = self._manager(runs_dir)
         mgr.sysj.open()
         mgr.sysj.reload()
+        sent = next((r for r in mgr.sysj.records
+                     if r["type"] == DISPATCH_SENT and
+                     r["payload"].get("job_id") == job_id), None)
+        trace_id = sent["payload"].get("trace_id") if sent else job_id
         already = any(r["type"] == DISPATCH_RECEIVED and
                       r["payload"].get("job_id") == job_id
                       for r in mgr.sysj.records)
@@ -192,7 +197,8 @@ class Fleet:
                 "job_id": job_id,
                 "outcome": result.get("outcome"),
                 "remote_run_id": result.get("remote_run_id"),
-                "node": result.get("node")})
+                "node": result.get("node"),
+                "trace_id": trace_id})
         return result
 
 
@@ -230,9 +236,11 @@ class PeerWorker:
             else:
                 caps[key] = val
         caps["unattended"] = True  # M23-3: remote work fails closed
-        mgr.submit(RunSpec(goal=spec["goal"], run_id=run_id,
-                           capabilities=caps, steps=spec.get("steps"),
-                           clock=None))
+        remote = RunSpec(goal=spec["goal"], run_id=run_id,
+                         capabilities=caps, steps=spec.get("steps"),
+                         clock=None)
+        remote.trace_id = job["job_id"]  # M34-0: one trace, two nodes
+        mgr.submit(remote)
         outcomes = mgr.run_all()
         result = {"job_id": job["job_id"], "outcome":
                   outcomes.get(run_id, "unknown"),

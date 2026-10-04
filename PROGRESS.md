@@ -882,3 +882,31 @@ one round ahead of implementation.
 - **M33-5**: 406 tests green; all 34 demos PASS; release **v3.3.0**
   tagged and pushed.
 - **Acceptance:** 406 tests green; all demos PASS.
+
+## Milestone 34 close-out — the observatory (v3.4.0)
+
+- **M34-0**: trace identity — `run.started` carries `trace_id` (the
+  causal root); `run.spawned` carries trace_id + cause_run_id; spawned
+  children inherit the parent's trace at ANY depth (read from the
+  parent's journal); dispatched remote legs link by trace (the remote
+  run's journal carries the dispatching trace id).
+- **M34-1**: `src/trace.py` — `TraceQuery.follow(trace_id)`
+  reconstructs the causal tree from disk: local segments + dispatched
+  remote legs, pure and total (unknown traces give empty trees).
+- **M34-2**: `harness trace <run>` — the causal tree with outcomes,
+  durations, and spend per segment; `--json` and exit codes.
+- **M34-3**: attribution — each segment carries wall-clock duration and
+  token/cost totals; the tree totals them.
+- **M34-4**: `demo/observatory_demo.py` — a pipeline run spawns two
+  children (one parks waiting for its remote leg), the remote leg
+  crosses to node beta, and one trace renders 4 segments across 2
+  machines with totals.
+- **Findings fixed**: submit_child inherited the parent RUN id as trace
+  (breaking depth 2) — it now inherits the parent's TRACE; dispatch
+  polls read the trace from dispatch.sent; parked runs report "parked"
+  in trace segments; the demo's grandchild spawn correctly tripped the
+  depth-1 escalation denial and was restructured.
+- **M34-5**: 414 tests green; all 35 demos PASS; release **v3.4.0**
+  tagged and pushed. M35 prompt chain (the indexed ledger) written to
+  `prompts/m35/`.
+- **Acceptance:** 414 tests green; all demos PASS.

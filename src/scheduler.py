@@ -202,6 +202,22 @@ class RunManager:
                        run_id=f"{parent_run_id}.child-{intent_id}",
                        max_total_tokens=max_total_tokens)
         spec.parent_run_id = parent_run_id
+        # M34-0: children inherit the causal root so one trace id
+        # threads the whole spawned tree — at ANY depth, the child's
+        # trace is the parent run's trace (read from the parent's
+        # journal), not merely the parent's run id
+        parent_trace = None
+        parent_journal = os.path.join(self.runs_dir, parent_run_id,
+                                      "journal.jsonl")
+        if os.path.isfile(parent_journal):
+            with open(parent_journal) as f:
+                for line in f:
+                    if not line.strip():
+                        continue
+                    rec = json.loads(line)
+                    if rec["type"] == "run.started":
+                        parent_trace = rec["payload"].get("trace_id")
+        spec.trace_id = parent_trace or parent_run_id
         return self.submit(spec)
 
     def drain(self) -> dict:
@@ -563,7 +579,8 @@ class RunManager:
                 max_turns=spec.max_turns,
                 max_total_tokens=spec.max_total_tokens,
                 read_roots=spec.capabilities.get("allow_read_paths") or [],
-                run_manager=self)
+                run_manager=self,
+                trace_id=getattr(spec, "trace_id", None))
             try:
                 finished = agent.run()
                 if isinstance(finished, dict) and finished.get("__waiting__"):
