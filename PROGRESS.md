@@ -846,3 +846,39 @@ validate_record), `test/test_protocol.py`.
   tagged and pushed. M33 prompt chain (the listening OS) written to
   `prompts/m33/`.
 - **Acceptance:** 398 tests green; all demos PASS.
+
+## Standing mandate (2026-10-03)
+
+The operator has approved **continuous, unconfirmed iteration** of the
+milestone pattern: each round designs the next milestone's prompt chain,
+implements the previous chain in sequence, and publishes (version bump,
+tag, push) as part of its close-out. No per-round confirmation is
+needed. Current cursor: M33 designed (the listening OS), M34+ designed
+one round ahead of implementation.
+
+
+## Milestone 33 close-out — the listening OS (v3.3.0)
+
+- **M33-0**: `serve_many(runs_dir, port, ...)` — one listener, every
+  registered workflow: `POST /v1/run/<name>` routes under caller
+  grants, `GET /v1/workflows` lists them, unknown names 404 on the
+  record. The single-workflow `serve()` stays for compatibility.
+- **M33-1**: API versioning — `/v1/` paths and an
+  `X-harnessOS-API-Version` header on every response; per-token rate
+  limits (fixed window) reject with 429 + Retry-After, and every
+  rejection is journaled as `api.rejected` (new additive record type).
+  Bearer auth accepts a fleet of tokens (`auth_token` as string or
+  set); the limiter keys on the actual bearer token from the wire.
+- **M33-2**: TLS — `serve_many(..., tls_cert, tls_key)` wraps the
+  listener; `generate_dev_cert` mints a self-signed development
+  certificate via the openssl CLI.
+- **M33-3**: signed webhooks — HMAC-SHA256 over (timestamp, body) with
+  a replay window; tampered signatures and stale timestamps are
+  refused and journaled. The webhook's signature IS its authentication
+  (the bearer gate does not apply to it).
+- **M33-4**: `demo/listening_demo.py` — one port serving two workflows,
+  versioned API, a token 429'd with its journal evidence, tampered vs
+  signed webhook deliveries, and TLS serving a trusting client.
+- **M33-5**: 406 tests green; all 34 demos PASS; release **v3.3.0**
+  tagged and pushed.
+- **Acceptance:** 406 tests green; all demos PASS.

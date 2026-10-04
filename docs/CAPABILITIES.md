@@ -233,3 +233,14 @@ lives, and how to see it working. The grand integration
 | Deploy/versions/diff/rollback | `agents.py` | failing suites refuse the deploy |
 | Schedules reference deployed agents | `schedules.py` | resolved at fire time |
 | `harness agents new/list/test/deploy/run` | `harness_cli.py` | `--json` + exit codes |
+
+## The listening OS (M33)
+
+| Capability | Module | Notes |
+|---|---|---|
+| One listener, many workflows | `server.py` | `serve_many`; `POST /v1/run/<name>` |
+| API versioning in paths and headers | `server.py` | `X-harnessOS-API-Version` |
+| Per-token rate limits with journaled rejections | `server.py` | 429 + Retry-After; `api.rejected` |
+| Fleet-of-tokens bearer auth | `server.py` | string or set of tokens |
+| TLS wrapping + dev certificate helper | `server.py` | `generate_dev_cert` |
+| HMAC-signed webhooks with replay protection | `server.py` | signature = authentication |
