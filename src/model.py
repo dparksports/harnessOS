@@ -8,9 +8,11 @@ keys never journaled. Both implement the same turn(index, context) interface.
 import json
 import time
 
-import requests
-
 from protocol import validate_intent
+
+# M30: the kernel is stdlib-only. `requests` is a provider DRIVER, loaded
+# on first use — a day-1 install without any third-party packages can
+# still run canned agents, schedules, and the whole governance stack.
 
 # M22-0: provider error taxonomy. Transient faults (unreachable endpoint,
 # rate limits, 5xx) are retried with backoff; fatal faults (auth, bad
@@ -145,6 +147,7 @@ class OpenAICompatModel:
     def _post_with_retry(self, model_name: str, messages: list):
         """One HTTP call with bounded transient retries. Fatal faults and
         exhausted retries raise the classified provider errors."""
+        import requests  # provider driver, loaded on first use
         last_error = None
         for attempt in range(self.max_retries + 1):
             try:

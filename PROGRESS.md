@@ -750,3 +750,37 @@ validate_record), `test/test_protocol.py`.
 - **Acceptance:** 367 tests green; all demos PASS; the fuzzer found no
   silent corruption; the soak found and fixed the multi-writer seq
   collision.
+
+## Milestone 30 close-out — the shipped OS (v3.0.0)
+
+- **M30-0**: the package — `pyproject.toml` modernized (dynamic version,
+  all 44 modules, `harness` console script alongside the legacy
+  `harnessos`); the version lives in exactly one place
+  (`src/harness_meta.py`) and `harness --version` reads it.
+- **Kernel consequence (M30-2's real find)**: the day-1 flow through a
+  fresh install demanded `requests` — because `model.py` imported it at
+  module top. The kernel is now stdlib-only: `requests` is a provider
+  DRIVER, lazy-loaded on first provider use. A dependency-free install
+  runs canned agents, schedules, governance, and the whole readable OS.
+- **M30-1**: `CHANGELOG.md` reconstructed from the build journal
+  (v1.x → v3.0.0) with the release discipline written down; releases
+  registered in `src/migrations.py::RELEASE_MIGRATIONS` so an old
+  journal names exactly the transforms it needs
+  (`migrations_since("v0.1.0") == ["backfill-usage"]`).
+- **M30-2**: the install smoke — the suite builds the wheel, installs
+  it into a fresh venv, and drives init/run/receipt/report/schedule
+  through the INSTALLED script; asserts the same behavior as the
+  repo-sourced CLI.
+- **M30-3**: the upgrade path — a v0.1-era journal (no usage metering)
+  migrates via backfill-usage, chain verified after, pre-migration
+  bytes archived; current journals transform zero records and a second
+  migration run is a byte-level no-op (the marker design).
+- **M30-4**: `demo/ship_demo.py` — build, fresh venv, install, then the
+  entire day-1 story through the installed binary only: init, run,
+  story, schedule + one watch tick firing it, report (seal verified),
+  backup. SHIP DEMO: PASS (installed artifact, v3.0.0).
+- **M30-5**: 373 tests green; all 31 demos PASS; release **v3.0.0**
+  tagged — version and milestone arrive together. M31 prompt chain (the
+  learning fleet) written to `prompts/m31/`.
+- **Acceptance:** 373 tests green; all demos PASS; the shipped artifact
+  drives day-1 end to end.

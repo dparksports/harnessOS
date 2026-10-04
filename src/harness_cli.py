@@ -523,6 +523,8 @@ def build_parser():
     p.add_argument("--json", action="store_true",
                    help="machine-readable output")
     p.add_argument("--root", default=".", help="project directory")
+    p.add_argument("--version", action="store_true",
+                   help="print the release version and exit")
     sub = p.add_subparsers(dest="cmd")
 
     sp = sub.add_parser("init")
@@ -640,6 +642,10 @@ def build_parser():
 def main(argv=None):
     parser = build_parser()
     args = parser.parse_args(argv)
+    if getattr(args, "version", False):
+        from harness_meta import __version__
+        print(__version__)
+        return EXIT_OK
     if not getattr(args, "cmd", None):
         parser.print_help()
         return EXIT_USAGE

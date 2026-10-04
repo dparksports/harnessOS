@@ -202,3 +202,15 @@ lives, and how to see it working. The grand integration
 | Cross-writer append correctness (flock + size-triggered reload) | `ledger.py` | M29-3 kernel fix |
 | The soak: concurrent writers/readers/compaction conserved | `test_m29_assault.py` | 1200 records, 0 lost |
 | The gauntlet demo | `demo/assault.py` | one verdict |
+
+## The shipped OS (M30)
+
+| Capability | Module | Notes |
+|---|---|---|
+| Installable package with `harness` console script | `pyproject.toml` | dynamic version |
+| Single-sourced version | `harness_meta.py` | `harness --version` |
+| Changelog + release discipline + per-release migration table | `CHANGELOG.md`, `migrations.py` | `migrations_since(release)` |
+| Stdlib-only kernel; provider drivers lazy-loaded | `model.py` | day-1 needs zero third-party packages |
+| Install smoke in the suite | `test_m30_ship.py` | fresh venv, installed script |
+| Upgrade path proven on old journals | `test_m30_ship.py` | archive + verify + no-op idempotency |
+| The ship demo | `demo/ship_demo.py` | day-1 from the installed artifact |

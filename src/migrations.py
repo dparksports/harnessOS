@@ -126,3 +126,24 @@ def migrate_journal(path: str, migrations=None, dry_run: bool = False) -> dict:
         os.fsync(f.fileno())
     os.replace(tmp, path)
     return {"applied": names, "changed_records": changed, "dry_run": False}
+
+
+# M30-1: the release table — which journal transforms each release
+# introduced, in order. An old journal names exactly the transforms it
+# needs; upgrades apply the suffix and verify.
+RELEASE_MIGRATIONS = [
+    {"release": "v0.2.0", "migrations": ["backfill-usage"]},
+    {"release": "v3.0.0", "migrations": []},
+]
+
+
+def migrations_since(release: str) -> list:
+    """Ordered transforms a journal last written by `release` needs.
+    A release name the table does not know predates the table, so every
+    transform applies."""
+    names = [e["release"] for e in RELEASE_MIGRATIONS]
+    start = 0 if release not in names else names.index(release) + 1
+    pending = []
+    for entry in RELEASE_MIGRATIONS[start:]:
+        pending.extend(entry["migrations"])
+    return pending

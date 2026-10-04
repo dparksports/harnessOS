@@ -4,7 +4,6 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "harnessos"
-version = "0.9.0"
 description = "An operating system for AI agents, built ledger-first"
 readme = "README.md"
 license = {text = "Apache-2.0"}
@@ -12,18 +11,27 @@ requires-python = ">=3.9"
 dependencies = [
     "requests==2.32.3",
 ]
+dynamic = ["version"]
 
 [project.scripts]
+harness = "harness_cli:main"
 harnessos = "cli:main"
 
 [tool.setuptools]
 py-modules = [
-    "agent", "archspec", "backup", "bench", "chaos", "cli", "context",
-    "doctor", "effector", "learning", "ledger", "manifest", "memory",
-    "migrations", "model", "monitor", "profiler", "protocol", "registry",
-    "scheduler", "server", "tiering", "trainer", "turncache", "verifiers",
+    "agent", "archspec", "auto", "backup", "bench", "chaos", "cli",
+    "client", "context", "dispatch", "distiller", "doctor", "effector",
+    "federation", "fleet", "harness_cli", "harness_meta", "improvement",
+    "integration", "learning", "ledger", "manifest", "memory", "metrics",
+    "migrations", "model", "monitor", "plugins", "policy", "profiler",
+    "protocol", "registry", "run", "schedules", "scheduler", "server",
+    "story", "tiering", "trainer", "triggers", "turncache", "verifiers",
+    "watch", "webhooks",
 ]
 package-dir = {"" = "src"}
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.dynamic]
+version = {attr = "harness_meta.__version__"}
