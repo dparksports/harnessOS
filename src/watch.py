@@ -4,15 +4,18 @@ journal records), drain fired runs, and periodically run the maintenance
 cycle. All state is the ledger: the loop is restart-safe, and stop()
 shuts it down cleanly."""
 
+import os
 import threading
 import time
 
 
 class WatchLoop:
     def __init__(self, runs_dir, manager=None, quiet_hours=None,
-                 maintenance_every=0):
+                 maintenance_every=0, gossip_dir=None, node_name=None):
         """maintenance_every: run the auto-maintenance cycle every N
-        ticks (0 disables)."""
+        ticks (0 disables). gossip_dir: when set, the maintenance phase
+        also runs the M31-3 learning loop — publish verified learning,
+        re-verify and import arrivals."""
         from scheduler import RunManager
         from schedules import ScheduleRunner
         from triggers import TriggerRegistry
@@ -21,6 +24,9 @@ class WatchLoop:
                                         quiet_hours=quiet_hours)
         self.triggers = TriggerRegistry(runs_dir, self.manager)
         self.maintenance_every = maintenance_every
+        self.gossip_dir = gossip_dir
+        self.node_name = node_name
+        self.last_gossip = None
         self._ticks = 0
         self._stop = threading.Event()
 
@@ -39,6 +45,13 @@ class WatchLoop:
                 self._ticks % self.maintenance_every == 0:
             from auto import maintenance_cycle
             maintenance_cycle(self.manager.runs_dir, self.manager.registry)
+            if self.gossip_dir:
+                from fleet import _gossip_cycle
+                self.last_gossip = _gossip_cycle(
+                    self.manager.runs_dir, self.manager.registry,
+                    self.gossip_dir,
+                    self.node_name or os.path.basename(
+                        self.manager.runs_dir.rstrip("/")))
 
     def run_forever(self, interval_s: float = 1.0):
         while not self._stop.is_set():

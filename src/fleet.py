@@ -27,6 +27,7 @@ def _now():
 def node_manifest(runs_dir, name=None) -> dict:
     """Read (or create) the node manifest for a runs directory and
     refresh its head pointer. Identity is durable, never hardcoded."""
+    os.makedirs(runs_dir, exist_ok=True)
     path = os.path.join(runs_dir, "node.json")
     if os.path.exists(path):
         with open(path) as f:
@@ -130,14 +131,30 @@ class Fleet:
     # -- cross-node dispatch (M28-2) ---------------------------------
 
     def dispatch(self, runs_dir, peer_node_id, goal, steps,
-                 capability_ceiling=None, job_id=None) -> str:
+                 capability_ceiling=None, job_id=None,
+                 min_reputation=None) -> str:
         """Send a governed run to a peer. Only the goal, steps, and a
         capability CEILING travel — the peer executes under its own
-        monitor with its own grants, capped by what was sent."""
+        monitor with its own grants, capped by what was sent.
+        M31-2: with min_reputation set, an unproven or failing peer is
+        refused — trust is earned from dispatch receipts, ledger-only."""
         peer = next((n for n in self.nodes()
                      if n["node_id"] == peer_node_id), None)
         if peer is None:
             raise ValueError(f"unknown peer {peer_node_id!r}")
+        if min_reputation is not None:
+            mgr = self._manager(runs_dir)
+            mgr.sysj.open()
+            mgr.sysj.reload()
+            rep = peer_reputation(mgr.sysj.records).get(peer_node_id)
+            if rep is None:
+                raise ValueError(
+                    f"peer {peer_node_id!r} has no dispatch history — "
+                    f"unproven, and min_reputation is {min_reputation}")
+            if rep["ratio"] < min_reputation:
+                raise ValueError(
+                    f"peer {peer_node_id!r} reputation {rep['ratio']} "
+                    f"below minimum {min_reputation}")
         queue_dir = os.path.join(self.root, "dispatch")
         from dispatch import Dispatcher
         job_id = job_id or f"job-{uuid.uuid4().hex[:8]}"
@@ -222,3 +239,54 @@ class PeerWorker:
                   "remote_run_id": run_id, "node": self.manifest["node_id"]}
         d.complete(job["job_id"], result)
         return result
+
+
+def peer_reputation(records) -> dict:
+    """M31-2: per-node trust derived from the ledger only — dispatch
+    receipts (dispatch.received) build each peer's finished/failed
+    record. No history means no reputation ({}), which a min_reputation
+    gate treats as unproven."""
+    out = {}
+    for rec in records:
+        if rec["type"] != "dispatch.received":
+            continue
+        node = rec["payload"].get("node")
+        if not node:
+            continue
+        stats = out.setdefault(node, {"finished": 0, "failed": 0,
+                                      "total": 0})
+        stats["total"] += 1
+        if rec["payload"].get("outcome") == "finished":
+            stats["finished"] += 1
+        else:
+            stats["failed"] += 1
+    for stats in out.values():
+        stats["ratio"] = (round(stats["finished"] / stats["total"], 4)
+                          if stats["total"] else 0.0)
+    return out
+
+
+def _gossip_cycle(runs_dir, registry, gossip_dir, instance_name) -> dict:
+    """M31-3: the learning loop — publish everything this node has
+    verified (publication is idempotent per name), then import arrivals
+    with local re-verification. Returns the cycle's counts."""
+    from federation import Federation
+    fed = Federation(runs_dir, gossip_dir, instance_name)
+    published_facts = published_skills = 0
+    for art in registry.all("fact"):
+        if art["name"].startswith("rejected-import:"):
+            continue
+        fed.publish_fact(art["content"])
+        published_facts += 1
+    for art in registry.all("skill"):
+        fed.publish_skill(art["name"], art["content"])
+        published_skills += 1
+    imported_facts = fed.import_facts(registry)
+    refusals = list(getattr(fed, "last_refusals", []))
+    imported_skills = fed.import_skills(registry)
+    refusals += getattr(fed, "last_refusals", [])
+    return {"published_facts": published_facts,
+            "published_skills": published_skills,
+            "imported_facts": imported_facts,
+            "imported_skills": imported_skills,
+            "refusals": refusals}

@@ -6,6 +6,7 @@ generation.
 
 import json
 import os
+from datetime import datetime, timezone
 
 from distiller import mine_skill
 from profiler import profile_journal
@@ -72,6 +73,18 @@ def auto_distill(runs_dir, registry, min_runs=2, dry_run=False):
             if result is not None:
                 run_id = journals[i]["run_id"]
                 skill_name = f"auto-skill-{run_id}-{journals[j]['run_id']}"
+                # M31-0: portable learning carries its provenance — the
+                # node that learned it, the source runs, and the evidence
+                from fleet import node_manifest
+                result = dict(result)
+                result["provenance"] = {
+                    "node": node_manifest(runs_dir)["node_id"],
+                    "source_runs": [journals[i]["run_id"],
+                                    journals[j]["run_id"]],
+                    "evidence": f"distilled from 2 successful, "
+                                f"shape-identical runs",
+                    "created_at": datetime.now(
+                        timezone.utc).isoformat()}
                 registry.register("skill", skill_name, result,
                                   created_by="distiller",
                                   parents=[journals[i]["run_id"],

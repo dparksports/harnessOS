@@ -214,3 +214,12 @@ lives, and how to see it working. The grand integration
 | Install smoke in the suite | `test_m30_ship.py` | fresh venv, installed script |
 | Upgrade path proven on old journals | `test_m30_ship.py` | archive + verify + no-op idempotency |
 | The ship demo | `demo/ship_demo.py` | day-1 from the installed artifact |
+
+## The learning fleet (M31)
+
+| Capability | Module | Notes |
+|---|---|---|
+| Provenance-stamped learning artifacts | `auto.py`, `federation.py` | node, source runs, checksum |
+| Arrival re-verification: prove locally or quarantine | `federation.py` | checksum + coverage dry-run; `rejected-import:` evidence |
+| Peer reputation from dispatch receipts | `fleet.py` | `peer_reputation`; `min_reputation` gate |
+| The gossip phase in the watch cycle | `watch.py`, `fleet.py` | continuous, safe fleet learning |

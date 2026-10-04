@@ -25,11 +25,27 @@ class Federation:
         self._inbox = os.path.join(self.gossip_dir, instance_name)
         os.makedirs(self._inbox, exist_ok=True)
 
+    def _stamp(self, content: dict) -> dict:
+        """M31-0: learning artifacts carry their provenance — the node
+        that published, when, and the content checksum so a peer can
+        detect tampering before trusting anything."""
+        import hashlib
+        from datetime import datetime, timezone
+        stamped = dict(content)
+        stamped["provenance"] = {
+            "node": self.instance_name,
+            "published_at": datetime.now(timezone.utc).isoformat()}
+        stamped["content_sha256"] = "sha256:" + hashlib.sha256(
+            canonicalize(
+                {k: v for k, v in stamped.items()
+                 if k != "content_sha256"})).hexdigest()
+        return stamped
+
     def publish_fact(self, fact_content: dict) -> str:
         """Publish a verified fact to the federation for other instances."""
         cid = fact_content.get("claim_id", "unknown")
         payload = {"instance": self.instance_name, "kind": "fact",
-                   "claim_id": cid, "content": fact_content}
+                   "claim_id": cid, "content": self._stamp(fact_content)}
         path = os.path.join(self._inbox, f"fact-{cid[:24]}.json")
         with open(path, "w") as f:
             json.dump(payload, f, sort_keys=True)
@@ -38,7 +54,8 @@ class Federation:
     def publish_skill(self, skill_name: str, skill_content: dict) -> str:
         """Publish a skill for other instances to install."""
         payload = {"instance": self.instance_name, "kind": "skill",
-                   "skill_name": skill_name, "content": skill_content}
+                   "skill_name": skill_name,
+                   "content": self._stamp(skill_content)}
         path = os.path.join(self._inbox, f"skill-{skill_name}.json")
         with open(path, "w") as f:
             json.dump(payload, f, sort_keys=True)
@@ -65,32 +82,101 @@ class Federation:
                     continue
         return results
 
+    def _verify_checksum(self, content: dict, ref: str, refusals: list):
+        """M31-1: an arrival that cannot prove its own integrity is
+        refused, with the refusal registered as evidence."""
+        import hashlib
+        expected = content.get("content_sha256")
+        if not expected:
+            refusals.append({"ref": ref,
+                             "reason": "no content checksum — "
+                                       "unverifiable arrival"})
+            return False
+        actual = "sha256:" + hashlib.sha256(canonicalize(
+            {k: v for k, v in content.items()
+             if k != "content_sha256"})).hexdigest()
+        if actual != expected:
+            refusals.append({"ref": ref,
+                             "reason": "content checksum mismatch — "
+                                       "tampered or corrupted in transit"})
+            return False
+        return True
+
+    def _record_refusal(self, registry, ref: str, reason: str,
+                        instance: str) -> None:
+        registry.register(
+            "rejected-claim", f"rejected-import:{ref[:40]}",
+            {"claim_id": f"import:{ref[:40]}", "source_ref": ref,
+             "method": "federation-arrival-check",
+             "instance": instance, "reason": reason},
+            created_by=f"federation:{instance}")
+
     def import_facts(self, registry) -> int:
-        """Import verified facts from other instances into the local registry."""
+        """M31-1: import facts from other instances — but never on
+        trust. An arrival proves its checksum locally; anything else is
+        quarantined as a registered rejection."""
         imported = 0
+        refusals = []
         for item in self.scan():
             if item.get("kind") != "fact":
                 continue
             cid = item.get("claim_id", "")
+            ref = f"fact:{cid[:24]}"
             existing = registry.fact_for_claim(cid)
             if existing is not None:
                 continue
+            content = item.get("content", {})
+            if not self._verify_checksum(content, ref, refusals):
+                for refusal in refusals[-1:]:
+                    self._record_refusal(registry, ref, refusal["reason"],
+                                         item.get("instance", "?"))
+                continue
             registry.register(
-                "fact", f"federated-fact:{cid[:24]}", item.get("content", {}),
+                "fact", f"federated-fact:{cid[:24]}", content,
                 created_by=f"federation:{item.get('instance', '?')}")
             imported += 1
+        self.last_refusals = refusals
         return imported
 
     def import_skills(self, registry) -> int:
-        """Import skills from other instances."""
+        """M31-1: import skills from other instances — proven locally:
+        checksum first, then a coverage dry-run where every inner intent
+        must pass the monitor under the skill's own declared
+        capabilities. Incoherent arrivals are refused, not installed."""
         imported = 0
+        refusals = []
         for item in self.scan():
             if item.get("kind") != "skill":
                 continue
             name = item.get("skill_name", "")
+            ref = f"skill:{name}"
             if registry.by_name(name) is not None:
                 continue
-            registry.register("skill", name, item.get("content", {}),
+            content = item.get("content", {})
+            if not self._verify_checksum(content, ref, refusals):
+                self._record_refusal(registry, ref, refusals[-1]["reason"],
+                                     item.get("instance", "?"))
+                continue
+            from monitor import decide
+            caps = content.get("required_capabilities") or {}
+            incoherent = []
+            for step in content.get("steps", []):
+                intent = step.get("intent")
+                if intent is None:
+                    continue
+                result = decide(intent, caps)
+                if result["decision"] != "admit":
+                    incoherent.append(
+                        f"{intent.get('kind')}: {result['reason']}")
+            if incoherent:
+                reason = ("skill's own capabilities cannot cover its "
+                          "steps: " + "; ".join(incoherent[:2]))
+                refusals.append({"ref": ref, "reason": reason})
+                self._record_refusal(registry, ref, reason,
+                                     item.get("instance", "?"))
+                continue
+            registry.register("skill", name, content,
                               created_by=f"federation:{item.get('instance', '?')}")
             imported += 1
+        self.last_refusals = refusals
         return imported

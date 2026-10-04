@@ -784,3 +784,35 @@ validate_record), `test/test_protocol.py`.
   learning fleet) written to `prompts/m31/`.
 - **Acceptance:** 373 tests green; all demos PASS; the shipped artifact
   drives day-1 end to end.
+
+## Milestone 31 close-out — the learning fleet (v3.1.0)
+
+- **M31-0**: learning artifacts carry their provenance — distilled
+  skills are stamped with the learning node, source runs, and evidence
+  (auto_distill); federation publications carry the publishing node,
+  timestamp, and a content checksum (tamper-evident arrivals).
+- **M31-1**: arrivals prove themselves locally — imported facts must
+  match their checksum; imported skills must pass a coverage dry-run
+  (every inner intent through the monitor under the skill's own
+  declared capabilities). Anything that cannot be proven is REFUSED and
+  registered as `rejected-import:` evidence — quarantined, never
+  installed.
+- **M31-2**: peer reputation — `peer_reputation(records)` derives
+  per-node trust from dispatch receipts (ledger-only); dispatchers may
+  set `min_reputation`, which refuses unproven peers ("no dispatch
+  history") and peers whose ratio has fallen below the bar.
+- **M31-3**: the fleet loop — the WatchLoop's maintenance phase gains a
+  gossip cycle (`gossip_dir`): publish verified learning, re-verify and
+  import arrivals, accumulating refusal evidence. The fleet learns
+  continuously and safely.
+- **M31-4**: `demo/learning_fleet_demo.py` — alpha distills a skill
+  from repeated work (with provenance), the cycle publishes it, beta
+  re-verifies it locally (a tampered fact refused and registered),
+  dispatch receipts earn beta a 1.0 ratio, and the gate that refused
+  the unproven opens for the proven.
+- **Findings fixed**: gossip-cycle refusal accumulation (import_skills
+  overwrote import_facts' refusals — the demo caught it); node_manifest
+  now creates the runs directory.
+- **M31-5**: 384 tests green; all 32 demos PASS; release v3.1.0 tagged.
+  M32 prompt chain (the authoring SDK) written to `prompts/m32/`.
+- **Acceptance:** 384 tests green; all demos PASS.
