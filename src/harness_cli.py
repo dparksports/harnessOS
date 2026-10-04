@@ -515,6 +515,89 @@ def cmd_fleet_merge(args):
             "timeline": [{"node": e["node"], "seq": e["seq"],
                           "type": e["type"]}
                          for e in merged["events"][-args.last:]]}
+# -- authoring SDK (M32) ---------------------------------------------------
+
+AGENT_SCAFFOLD = {
+    "version": "1.0.0",
+    "goal_template": "prepare {{topic}} for {{audience}}",
+    "params": ["topic", "audience"],
+    "capabilities": {"allow_commands": []},
+    "steps": [
+        {"kind": "intent", "intent": {
+            "kind": "write_file", "path": "{{topic}}.txt",
+            "content": "prepared for {{audience}}"}},
+        {"kind": "final", "answer": "{{topic}} is ready"}],
+    "scenarios": [
+        {"inputs": {"topic": "report", "audience": "the board"},
+         "expect": "finished", "contains": "report is ready"}],
+}
+
+
+def _agent_file(args):
+    return os.path.join(args.root, "agents", f"{args.name}.json")
+
+
+def cmd_agents_new(args):
+    adir = os.path.join(args.root, "agents")
+    os.makedirs(adir, exist_ok=True)
+    path = _agent_file(args)
+    if os.path.exists(path) and not args.force:
+        raise UsageError(f"{path} exists; use --force to overwrite")
+    with open(path, "w") as f:
+        json.dump(AGENT_SCAFFOLD, f, indent=2, sort_keys=True)
+    return {"scaffolded": path, "next": f"harness agents deploy "
+                                        f"{args.name} --file {path}"}
+
+
+def _load_agent_file(path):
+    if not os.path.isfile(path):
+        raise UsageError(f"no agent manifest at {path}")
+    with open(path) as f:
+        return json.load(f)
+
+
+def cmd_agents_list(args):
+    mgr = _manager(args)
+    return {"agents": [{"name": a["name"],
+                        "version": a["content"].get("version"),
+                        "deployed_at": a["content"].get(
+                            "deployment", {}).get("deployed_at")}
+                       for a in mgr.registry.all("agent")]}
+
+
+def cmd_agents_test(args):
+    from agents import run_scenario_suite, validate_agent
+    mgr = _manager(args)
+    content = _load_agent_file(args.file) if args.file else         (mgr.registry.by_name(args.name) or {}).get("content")
+    if content is None:
+        raise UsageError(f"no agent {args.name!r} registered and no "
+                         f"--file given")
+    validate_agent(content)
+    from registry import Registry
+    sandbox = Registry(os.path.join(_runs_dir(args), "scenarios",
+                                    "test-registry"))
+    sandbox.register("agent", args.name, content, "author")
+    report = run_scenario_suite(_runs_dir(args), sandbox, args.name)
+    return report
+
+
+def cmd_agents_deploy(args):
+    from agents import deploy
+    content = _load_agent_file(args.file)
+    return deploy(_runs_dir(args), _manager(args).registry, args.name,
+                  content)
+
+
+def cmd_agents_run(args):
+    from agents import resolve_agent
+    mgr = _manager(args)
+    params = dict(kv.split("=", 1) for kv in args.with_ or [])
+    spec = resolve_agent(mgr.registry, args.name, params)
+    mgr.submit(spec)
+    outcomes = mgr.run_all()
+    return {"run_id": spec.run_id,
+            "outcome": outcomes.get(spec.run_id, "unknown"),
+            "agent": args.name, "version": spec.agent_version}
 
 
 def build_parser():
@@ -635,6 +718,26 @@ def build_parser():
     s = fleetsub.add_parser("merge")
     s.add_argument("--last", type=int, default=20)
     s.set_defaults(fn=cmd_fleet_merge)
+
+    sp = sub.add_parser("agents")
+    asub = sp.add_subparsers(dest="agents_cmd", required=True)
+    s = asub.add_parser("new")
+    s.add_argument("name")
+    s.add_argument("--force", action="store_true")
+    s.set_defaults(fn=cmd_agents_new)
+    asub.add_parser("list").set_defaults(fn=cmd_agents_list)
+    s = asub.add_parser("test")
+    s.add_argument("name")
+    s.add_argument("--file")
+    s.set_defaults(fn=cmd_agents_test)
+    s = asub.add_parser("deploy")
+    s.add_argument("name")
+    s.add_argument("--file", required=True)
+    s.set_defaults(fn=cmd_agents_deploy)
+    s = asub.add_parser("run")
+    s.add_argument("name")
+    s.add_argument("--with", dest="with_", action="append", default=[])
+    s.set_defaults(fn=cmd_agents_run)
 
     return p
 

@@ -223,3 +223,13 @@ lives, and how to see it working. The grand integration
 | Arrival re-verification: prove locally or quarantine | `federation.py` | checksum + coverage dry-run; `rejected-import:` evidence |
 | Peer reputation from dispatch receipts | `fleet.py` | `peer_reputation`; `min_reputation` gate |
 | The gossip phase in the watch cycle | `watch.py`, `fleet.py` | continuous, safe fleet learning |
+
+## The authoring SDK (M32)
+
+| Capability | Module | Notes |
+|---|---|---|
+| Declarative agent artifacts in the registry | `agents.py` | validated at registration |
+| Scenario harness: prove before verify | `agents.py` | real sandboxed runs; clean slate per suite |
+| Deploy/versions/diff/rollback | `agents.py` | failing suites refuse the deploy |
+| Schedules reference deployed agents | `schedules.py` | resolved at fire time |
+| `harness agents new/list/test/deploy/run` | `harness_cli.py` | `--json` + exit codes |

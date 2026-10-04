@@ -816,3 +816,33 @@ validate_record), `test/test_protocol.py`.
 - **M31-5**: 384 tests green; all 32 demos PASS; release v3.1.0 tagged.
   M32 prompt chain (the authoring SDK) written to `prompts/m32/`.
 - **Acceptance:** 384 tests green; all demos PASS.
+
+## Milestone 32 close-out — the authoring SDK (v3.2.0)
+
+- **M32-0**: `src/agents.py` — declarative `agent` artifacts in the
+  registry: version, goal template, params, capability envelope, model
+  binding (canned steps or provider), max_tokens, scenarios. Structure
+  validated at registration; `resolve_agent` substitutes params through
+  the goal AND the steps, and refuses unresolved placeholders.
+- **M32-1**: the scenario harness — every scenario executes as a real,
+  sandboxed governed run with exactly the agent's declared
+  capabilities. "finished" means finished WITHOUT refusals; each suite
+  runs from a clean slate (a reused case journal would resume the
+  previous version's run — found by the author demo).
+- **M32-2**: deployment — the suite runs for EVERY deploy (changed
+  behavior cannot skip its proof); a failing suite refuses the deploy
+  on the record; versions accumulate in a `agent_versions` index;
+  `diff_agents` shows field-level changes; rollback re-proves and
+  re-deploys prior content; schedules reference deployed agents
+  (`agent=` on schedule create) resolved at fire time.
+- **M32-3**: the author CLI — `agents new` (scaffold), `list`, `test`
+  (per-case verdicts), `deploy`, `run --with k=v`; all `--json` with
+  the exit-code contract.
+- **M32-4**: `demo/author_demo.py` — v1 authored and deployed; a v2
+  that tries to exfiltrate is CAUGHT by its scenario suite and refused
+  on the record; the fixed v2 deploys; the schedule fires; rollback
+  re-proves and restores v1.
+- **M32-5**: 398 tests green; all 33 demos PASS; release **v3.2.0**
+  tagged and pushed. M33 prompt chain (the listening OS) written to
+  `prompts/m33/`.
+- **Acceptance:** 398 tests green; all demos PASS.

@@ -19,7 +19,7 @@ ARTIFACT_KINDS = frozenset({
     "dataset", "arch_spec", "model", "adapter", "eval_suite", "eval_report",
     "router", "checkpoint", "skill", "fact", "rejected-claim", "workflow",
     "skill_package", "turn_cache", "model_policy", "workflow_cache",
-    "policy",
+    "policy", "agent", "agent_versions",
 })
 
 
@@ -124,6 +124,11 @@ class Registry:
             # runs the pack's own test vectors and refuses a failing pack
             from policy import validate_pack
             validate_pack(content)
+        if kind == "agent":
+            # M32-0: structural validation here; scenario PROOF happens
+            # at deployment (agents.deploy)
+            from agents import validate_agent
+            validate_agent(content)
         self._validate_gate(kind, content, gate)
         with self._lock:
             self._ensure_open()

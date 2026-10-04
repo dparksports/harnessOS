@@ -117,8 +117,10 @@ class ScheduleRunner:
 
     def create(self, expr, goal, capabilities=None, steps=None,
                schedule_id=None, max_total_tokens=None,
-               created_ms=None) -> dict:
+               created_ms=None, agent=None, params=None) -> dict:
         parse_expression(expr)  # validate up front
+        if agent:
+            goal = goal or f"agent:{agent}"
         count = sum(1 for r in self._records()
                     if r["type"] == SCHEDULE_CREATED)
         sid = schedule_id or f"schedule-{count + 1}"
@@ -128,6 +130,8 @@ class ScheduleRunner:
             "steps": steps or [],
             "max_total_tokens": max_total_tokens,
             "created_ms": created_ms,
+            "agent": agent,
+            "params": params or {},
         })
         return record["payload"]
 
@@ -197,11 +201,22 @@ class ScheduleRunner:
                 from ledger import LogicalClock
                 capabilities = dict(sched.get("capabilities") or {})
                 capabilities["unattended"] = True  # M23-3 guard applies
-                spec = RunSpec(goal=sched["goal"], run_id=run_id,
-                               capabilities=capabilities,
-                               steps=sched.get("steps") or None,
-                               max_total_tokens=sched.get("max_total_tokens"),
-                               clock=LogicalClock(slot))
+                if sched.get("agent"):
+                    # M32-2: the schedule references a DEPLOYED agent;
+                    # the artifact resolves into the governed run
+                    from agents import resolve_agent
+                    spec = resolve_agent(self.manager.registry,
+                                         sched["agent"],
+                                         sched.get("params") or {},
+                                         run_id=run_id)
+                    spec.capabilities["unattended"] = True
+                else:
+                    spec = RunSpec(goal=sched["goal"], run_id=run_id,
+                                   capabilities=capabilities,
+                                   steps=sched.get("steps") or None,
+                                   max_total_tokens=sched.get(
+                                       "max_total_tokens"),
+                                   clock=LogicalClock(slot))
                 self.manager.submit(spec)
                 fired_runs.append(run_id)
         return fired_runs
