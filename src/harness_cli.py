@@ -608,6 +608,42 @@ def cmd_trace(args):
         raise UsageError(f"no trace for run {args.run!r}")
     tree["text"] = query.trace_text(tree)
     return tree
+def cmd_journal_query(args):
+    from query import query, index_for_journal
+    if args.run_journal:
+        journal_path = os.path.join(_runs_dir(args), args.run_journal,
+                                    "journal.jsonl")
+    else:
+        journal_path = os.path.join(_runs_dir(args),
+                                    "system.journal.jsonl")
+    if not os.path.isfile(journal_path):
+        raise UsageError(f"no journal at {journal_path}")
+    with open(journal_path) as f:
+        records = [json.loads(line) for line in f if line.strip()]
+    index = index_for_journal(journal_path, _manager(args).registry)
+    payload_has = {}
+    for pair in args.has or []:
+        if "=" not in pair:
+            raise UsageError(f"--has expects key=value, got {pair!r}")
+        key, value = pair.split("=", 1)
+        payload_has[key] = value
+    result = query_with_index_local(records, index, count=args.count,
+                                    type=args.type,
+                                    run_id=None if args.run_journal
+                                    else args.run,
+                                    trace=args.trace, since=args.since,
+                                    until=args.until,
+                                    payload_has=payload_has or None)
+    if args.count:
+        return {"journal": journal_path, "count": result}
+    return {"journal": journal_path, "matches": len(result),
+            "records": [{"seq": r["seq"], "type": r["type"],
+                         "payload": r["payload"]} for r in result]}
+
+
+def query_with_index_local(records, index, count=False, **filters):
+    from query import query_with_index
+    return query_with_index(records, index, count=count, **filters)
 
 
 def build_parser():
@@ -662,6 +698,18 @@ def build_parser():
     s = jsub.add_parser("verify")
     s.add_argument("run", nargs="?", default=None)
     s.set_defaults(fn=cmd_journal_verify)
+    s = jsub.add_parser("query")
+    s.add_argument("--type")
+    s.add_argument("--run")
+    s.add_argument("--trace")
+    s.add_argument("--since")
+    s.add_argument("--until")
+    s.add_argument("--has", action="append", default=[],
+                   help="payload key=value match, repeatable")
+    s.add_argument("--count", action="store_true")
+    s.add_argument("--run-journal", help="query a run's journal instead "
+                                        "of the system journal")
+    s.set_defaults(fn=cmd_journal_query)
     s = jsub.add_parser("tail")
     s.add_argument("run", nargs="?", default=None)
     s.add_argument("-n", type=int, default=10)

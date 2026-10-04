@@ -910,3 +910,29 @@ one round ahead of implementation.
   tagged and pushed. M35 prompt chain (the indexed ledger) written to
   `prompts/m35/`.
 - **Acceptance:** 414 tests green; all demos PASS.
+
+## Milestone 35 close-out — the indexed ledger (v3.5.0)
+
+- **M35-0**: `src/query.py` — the pure filter combinator:
+  `query(records, type, run_id, since, until, trace, payload_has,
+  count)` with inclusive time slices and composable filters.
+- **M35-1**: derived indexes — type->positions and run->positions built
+  from a journal and registered as `journal_index` artifacts carrying
+  the journal's hash fingerprint: a stale index DECLARES its staleness
+  and queries transparently fall back to the linear scan (results are
+  identical either way — asserted).
+- **M35-2**: `harness journal query [--type --run --trace --since
+  --until --has k=v --count --run-journal]` — structured queries over
+  the system journal or any run's journal, index-accelerated, `--json`
+  supported.
+- **M35-3**: the scale proof — a 50,000-record journal: index built in
+  20 ms, indexed query 7 ms vs 10 ms linear, results exact (the demo
+  scales this to 500,000 records / 136 MB, queries 100–240 ms,
+  index 2.25 s).
+- **M35-4**: `demo/scale_query_demo.py` — generate, index, and run the
+  query battery (type, type+run, trace, time slice, payload match),
+  with indexed results verified identical to the linear scan.
+- **M35-5**: 421 tests green; all 36 demos PASS; release **v3.5.0**
+  tagged and pushed. M36 prompt chain (the attestation OS) written to
+  `prompts/m36/`.
+- **Acceptance:** 421 tests green; all demos PASS.

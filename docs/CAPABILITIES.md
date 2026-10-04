@@ -253,3 +253,12 @@ lives, and how to see it working. The grand integration
 | Causal tree reconstruction | `trace.py` | `TraceQuery.follow` |
 | `harness trace <run>` | `harness_cli.py` | outcomes, durations, spend per segment |
 | Per-segment attribution (latency, tokens, cost) | `trace.py` | tree totals |
+
+## The indexed ledger (M35)
+
+| Capability | Module | Notes |
+|---|---|---|
+| Pure query combinator (type/run/time/trace/payload) | `query.py` | count mode; inclusive slices |
+| Derived indexes as fingerprint-stamped artifacts | `query.py` | stale indexes self-declare; fallback is exact |
+| `harness journal query` | `harness_cli.py` | index-accelerated |
+| Scale: 500k records, indexed queries ~100–240 ms | `demo/scale_query_demo.py` | results identical to linear |
