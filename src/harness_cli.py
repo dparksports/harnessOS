@@ -456,6 +456,65 @@ def cmd_report(args):
             "findings": findings}
 
 
+# -- fleet (M28) ----------------------------------------------------------
+
+def cmd_fleet_add(args):
+    from fleet import Fleet
+    f = Fleet(args.root)
+    manifest = f.register(args.dir, name=args.name)
+    return {"node_id": manifest["node_id"], "name": manifest["name"],
+            "runs_dir": os.path.abspath(args.dir)}
+
+
+def cmd_fleet_status(args):
+    import io
+    import contextlib
+    from fleet import Fleet
+    from doctor import run_doctor
+    from ledger import verify_chain
+    f = Fleet(args.root)
+    rows = []
+    unhealthy = 0
+    for node in f.nodes():
+        runs_dir = node["runs_dir"]
+        manifest = os.path.join(runs_dir, "node.json")
+        head = -1
+        if os.path.exists(manifest):
+            with open(manifest) as mfh:
+                head = json.load(mfh).get("head_seq", -1)
+        sysj = os.path.join(runs_dir, "system.journal.jsonl")
+        chain = "no journal"
+        if os.path.exists(sysj):
+            with open(sysj) as fjh:
+                recs = [json.loads(line) for line in fjh if line.strip()]
+            try:
+                verify_chain(recs)
+                chain = "verified"
+            except Exception as e:  # noqa: BLE001 — status reports
+                chain = f"BROKEN: {e}"
+                unhealthy += 1
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            findings = run_doctor(runs_dir)
+        if findings:
+            unhealthy += 1
+        rows.append({"node": node["node_id"], "name": node["name"],
+                     "head_seq": head, "chain": chain,
+                     "findings": len(findings)})
+    return {"nodes": rows, "unhealthy": unhealthy,
+            "healthy": unhealthy == 0}
+
+
+def cmd_fleet_merge(args):
+    from fleet import Fleet
+    merged = Fleet(args.root).merge()
+    if merged["broken"]:
+        raise UsageError(f"cannot merge: broken node(s) "
+                         f"{[b['node'] for b in merged['broken']]}")
+    return {"nodes": merged["nodes"], "events": len(merged["events"]),
+            "timeline": [{"node": e["node"], "seq": e["seq"],
+                          "type": e["type"]}
+                         for e in merged["events"][-args.last:]]}
 
 
 def build_parser():
@@ -563,6 +622,17 @@ def build_parser():
     sp = sub.add_parser("restore")
     sp.add_argument("backup")
     sp.set_defaults(fn=cmd_restore)
+
+    sp = sub.add_parser("fleet")
+    fleetsub = sp.add_subparsers(dest="fleet_cmd", required=True)
+    s = fleetsub.add_parser("add")
+    s.add_argument("dir")
+    s.add_argument("--name")
+    s.set_defaults(fn=cmd_fleet_add)
+    fleetsub.add_parser("status").set_defaults(fn=cmd_fleet_status)
+    s = fleetsub.add_parser("merge")
+    s.add_argument("--last", type=int, default=20)
+    s.set_defaults(fn=cmd_fleet_merge)
 
     return p
 

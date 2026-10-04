@@ -182,3 +182,12 @@ lives, and how to see it working. The grand integration
 | `harness story / receipt / explain` | `harness_cli.py` | `--json` + exit codes |
 | `harness report`: the auditable project digest | `harness_cli.py` | seal statement included |
 | Monitor normalizes list capabilities (fail closed) | `monitor.py` | `_as_list` |
+
+## The fleet OS (M28)
+
+| Capability | Module | Notes |
+|---|---|---|
+| Node identity: durable manifests + peer registry | `fleet.py` | `node.json`, `fleet.json` |
+| Fleet timeline: merged view, chains verified in place | `fleet.py` | `Fleet.merge()`; broken nodes poison loudly |
+| Cross-node dispatch: governed run on a peer, receipt home | `fleet.py` | ceiling ∩ peer grants; unattended fail-closed |
+| `harness fleet add/status/merge` | `harness_cli.py` | broken nodes reported, never hidden |

@@ -682,3 +682,33 @@ validate_record), `test/test_protocol.py`.
 - **M27-5**: 351 tests green; all 28 demos PASS; release v2.7.0 tagged.
   M28 prompt chain (the fleet OS) written to `prompts/m28/`.
 - **Acceptance:** 351 tests green; all demos PASS.
+
+## Milestone 28 close-out — the fleet OS (v2.8.0)
+
+- **M28-0**: `src/fleet.py` — node identity as a durable manifest
+  (`node.json`: id, name, timestamps, head pointer refreshed on use) and
+  a Fleet registry (`fleet.json`) listing known peers. Identity is
+  journaled on disk, never hardcoded.
+- **M28-1**: `Fleet.merge()` — the fleet timeline. Per-node chains (the
+  system journal AND every run journal) are verified IN PLACE — the
+  merge never rewrites a chain — and interleaved by timestamp into one
+  auditable view annotated with node and run. A broken node poisons the
+  merge loudly; it is never silently dropped.
+- **M28-2**: cross-node dispatch over the M13 file queue — the sender
+  journals `dispatch.sent`, the peer claims and executes the job as a
+  normal governed run under its OWN monitor (the ceiling intersects the
+  node's own grants; remote work is unattended and fails closed per
+  M23-3), completes with a receipt, and the origin journals
+  `dispatch.received` exactly once on first poll.
+- **M28-3**: `harness fleet add|status|merge` — status reads every
+  node's manifest, verifies its chain, and runs the doctor; a broken
+  node is reported (`healthy: false`, BROKEN chain) and blocks the
+  merge (exit 1), never hidden.
+- **M28-4**: `demo/fleet_demo.py` — two nodes announce, a verified fact
+  gossips alpha→beta, alpha dispatches a governed run to beta (executed
+  under beta's own monitor, chain verified), the receipt comes home,
+  and `fleet.merge` renders one story from two journals: 12 events, 2
+  nodes, every run traceable to its machine.
+- **M28-5**: 358 tests green; all 29 demos PASS; release v2.8.0 tagged.
+  M29 prompt chain (the assault-proof kernel) written to `prompts/m29/`.
+- **Acceptance:** 358 tests green; all demos PASS.
