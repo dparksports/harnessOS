@@ -380,3 +380,9 @@ lives, and how to see it working. The grand integration
 |---|---|---|
 | Run duration histogram | `metrics.py` | Prometheus buckets |
 | Per-workflow counters, budget gauges | `metrics.py` | |
+
+## The readiness probe (M52)
+
+| Capability | Module | Notes |
+|---|---|---|
+| Liveness (`/health`) vs readiness (`/v1/ready`) | `server.py` | 503 with findings when unfit |

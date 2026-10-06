@@ -232,6 +232,15 @@ def serve_many(runs_dir, port, auth_token=None, grants=None,
                              manager.registry.all("workflow")]
                 return self._json({"status": "ok", "api": API_VERSION,
                                    "workflows": workflows})
+            if path in ("/ready", f"/{API_VERSION}/ready"):
+                # M52: readiness = fit to serve — the doctor's verdict
+                from doctor import run_doctor
+                findings = run_doctor(manager.runs_dir)
+                if findings:
+                    return self._json({"ready": False, "api": API_VERSION,
+                                       "findings": findings[:5]}, 503)
+                return self._json({"ready": True, "api": API_VERSION,
+                                   "findings": []})
             if path in ("/workflows", f"/{API_VERSION}/workflows"):
                 workflows = [{"name": w["name"],
                               "version": w["content"].get("version", "?")}

@@ -1185,3 +1185,11 @@ one round ahead of implementation.
   per-workflow run counters, and budget-consumption gauges (read from
   the registry content store).
 - Release **v2026.10.5.12** tagged.
+
+## Milestone 52 close-out — the readiness probe (v2026.10.5.13)
+
+- **M52**: liveness/readiness split — `GET /health` stays cheap and up;
+  `GET /v1/ready` runs the doctor and returns 503 with findings when
+  unfit, 200 with evidence when fit.
+- 3 tests prove ready, unhealthy-503, and liveness-despite-unready.
+- Release **v2026.10.5.13** tagged.
