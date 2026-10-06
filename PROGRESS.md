@@ -1135,3 +1135,12 @@ one round ahead of implementation.
   round-robin before priority and FIFO; RunSpec gains `owner`. One
   owner's 10-run bulk cannot starve another owner's single run.
 - 466+ tests green; all demos PASS; release **v2026.10.5.6** tagged.
+
+## Milestone 46 close-out — the retention policy (v2026.10.5.7)
+
+- **M46**: `src/retention.py` — a `retention` artifact declares
+  trash_age_s and compact_threshold; `apply_retention` permanently
+  deletes trash entries older than the window (recent ones kept) and
+  compacts oversized journals; the WatchLoop maintenance phase applies
+  it every pass. No policy = a no-op.
+- 469+ tests green; release **v2026.10.5.7** tagged.

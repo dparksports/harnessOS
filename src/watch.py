@@ -45,6 +45,12 @@ class WatchLoop:
                 self._ticks % self.maintenance_every == 0:
             from auto import maintenance_cycle
             maintenance_cycle(self.manager.runs_dir, self.manager.registry)
+            try:
+                from retention import apply_retention
+                self.last_retention = apply_retention(
+                    self.manager.runs_dir, self.manager.registry)
+            except Exception:  # noqa: BLE001 — retention is best-effort
+                self.last_retention = None
             if self.gossip_dir:
                 from fleet import _gossip_cycle
                 self.last_gossip = _gossip_cycle(
