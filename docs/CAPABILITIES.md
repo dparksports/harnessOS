@@ -366,3 +366,10 @@ lives, and how to see it working. The grand integration
 |---|---|---|
 | Name/kind/content-substring search | `registry.py` | deterministic order |
 | `harness search <q> [--kind k]` | `harness_cli.py` | |
+
+## The audit export (M50)
+
+| Capability | Module | Notes |
+|---|---|---|
+| Self-contained audit bundles | `merkle.py` | records + chain verdict + Merkle manifest |
+| `harness audit-export <run> [--out file]` | `harness_cli.py` | |

@@ -107,6 +107,28 @@ def verify_inclusion(record_hash_hex: str, position: int, siblings,
         return False
 
 
+def audit_export(runs_dir, run_id) -> dict:
+    """M50: one self-contained bundle for an auditor — the run's journal
+    records, the chain verdict, and a Merkle root manifest over the
+    record hashes. Stdlib-verifiable via tools/verify_attestation.py's
+    chain logic."""
+    jp = os.path.join(runs_dir, run_id, "journal.jsonl")
+    if not os.path.isfile(jp):
+        raise FileNotFoundError(f"no run {run_id!r}")
+    with open(jp) as f:
+        records = [json.loads(line) for line in f if line.strip()]
+    verified = True
+    try:
+        from ledger import verify_chain
+        verify_chain(records)
+    except Exception:  # noqa: BLE001 — the bundle reports, not hides
+        verified = False
+    return {"run_id": run_id,
+            "records": records,
+            "chain_verified": verified,
+            "manifest": root_manifest(records)}
+
+
 def attest(journal_path, registry, signer_key, signer="operator",
            block_size: int = LEAF_BLOCK_SIZE) -> dict:
     """M36-2: attest a journal — the root manifest, HMAC-signed, becomes

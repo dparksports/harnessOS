@@ -847,6 +847,15 @@ def cmd_tour(args):
 def cmd_search(args):
     return {"results": _manager(args).registry.search(args.query,
                                                       kind=args.kind)}
+def cmd_audit_export(args):
+    from merkle import audit_export
+    bundle = audit_export(_runs_dir(args), args.run)
+    if args.out:
+        with open(args.out, "w") as f:
+            json.dump(bundle, f, indent=1)
+        return {"written": args.out, "records": len(bundle["records"]),
+                "chain_verified": bundle["chain_verified"]}
+    return bundle
 
 
 def build_parser():
@@ -1052,6 +1061,11 @@ def build_parser():
     sp.add_argument("query")
     sp.add_argument("--kind")
     sp.set_defaults(fn=cmd_search)
+
+    sp = sub.add_parser("audit-export")
+    sp.add_argument("run")
+    sp.add_argument("--out", help="write the bundle to a file")
+    sp.set_defaults(fn=cmd_audit_export)
 
     return p
 

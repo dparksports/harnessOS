@@ -1169,3 +1169,12 @@ one round ahead of implementation.
   matching in deterministic (kind, name) order; `harness search <q>
   [--kind k]`.
 - 471+ tests green; release **v2026.10.5.10** tagged.
+
+## Milestone 50 close-out — the audit export (v2026.10.5.11)
+
+- **M50**: `audit_export(runs_dir, run_id)` — one self-contained
+  bundle: the run's journal records, the chain verdict, and a Merkle
+  manifest; externally verifiable with the same envelope-hash and
+  inclusion-proof logic as tools/verify_attestation.py.
+- `harness audit-export <run> [--out file]`; unknown runs exit 1.
+- 475+ tests green; release **v2026.10.5.11** tagged.
