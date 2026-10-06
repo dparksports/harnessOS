@@ -1099,11 +1099,13 @@ def main(argv=None):
                       f"{check['evidence']}")
         return EXIT_FAILURE
     except FileNotFoundError as e:
+        # a missing file the operator named is a usage error, not a
+        # system failure (consistent with run status ghost)
         if args.json:
             print(json.dumps({"error": str(e)}))
         else:
             print(f"error: {e}", file=sys.stderr)
-        return EXIT_FAILURE
+        return EXIT_USAGE
     except Exception as e:  # noqa: BLE001 — the CLI reports, never crashes
         if args.json:
             print(json.dumps({"error": f"{type(e).__name__}: {e}"}))
