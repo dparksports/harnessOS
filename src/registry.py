@@ -20,6 +20,7 @@ ARTIFACT_KINDS = frozenset({
     "router", "checkpoint", "skill", "fact", "rejected-claim", "workflow",
     "skill_package", "turn_cache", "model_policy", "workflow_cache",
     "policy", "agent", "agent_versions", "journal_index", "attestation",
+    "budget",
 })
 
 

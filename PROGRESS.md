@@ -989,3 +989,27 @@ one round ahead of implementation.
   tagged and pushed. M38 prompt chain (the budget economy) designed
   next.
 - **Acceptance:** 433 tests green; all demos PASS.
+
+## Milestone 38 close-out — the budget economy (v3.9.0)
+
+- **M38-0**: `src/spend.py` — spend derived from journals only:
+  `run_spend` (tokens/cost/turns per run, cached turns excluded) and
+  `project_spend` (per-run + project totals).
+- **M38-1**: budget artifacts — a `budget` registry kind with token and
+  cost ceilings; the scheduler derives the project's spend at admission
+  and refuses over-budget runs BEFORE they start, journaling
+  `quota.exceeded` with the run id, the budget name, and the numbers
+  ("run 'greedy' denied: budget 'quarter' exceeded: 3400 tokens used of
+  3000").
+- **M38-2**: the forecast — a linear projection of the recent tokens
+  trend over the next N runs, explicitly labeled "an estimate, not a
+  fact"; insufficient history returns an honest None.
+- **M38-3**: the money CLI — `harness spend [--last N]`, `harness
+  budget set/ls`, `harness forecast --horizon N`.
+- **M38-4**: `demo/economy_demo.py` — two billable runs ($1.40), a
+  quarter budget, an over-budget run denied at admission with numbers
+  on the record, and a rising-trend forecast.
+- **M38-5**: 439 tests green; all 39 demos PASS; release **v3.9.0**
+  tagged and pushed. M39 prompt chain (the self-tuning edge) designed
+  next.
+- **Acceptance:** 439 tests green; all demos PASS.

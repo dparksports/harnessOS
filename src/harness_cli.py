@@ -644,6 +644,36 @@ def cmd_journal_query(args):
 def query_with_index_local(records, index, count=False, **filters):
     from query import query_with_index
     return query_with_index(records, index, count=count, **filters)
+# -- the budget economy (M38) ----------------------------------------------
+
+def cmd_spend(args):
+    from spend import project_spend, run_spend
+    runs_root = _runs_dir(args)
+    spend = project_spend(runs_root)
+    if args.last:
+        spend["runs"] = spend["runs"][-args.last:]
+    return spend
+
+
+def cmd_budget_set(args):
+    from registry import Registry
+    registry = Registry(_runs_dir(args))
+    content = {"tokens": args.tokens, "cost_usd": args.cost}
+    registry.register("budget", args.name, content, "operator")
+    return {"budget": args.name, "tokens": args.tokens,
+            "cost_usd": args.cost}
+
+
+def cmd_budget_ls(args):
+    mgr = _manager(args)
+    return {"budgets": [{"name": b["name"], **{k: v for k, v in
+            b["content"].items()}} for b in mgr.registry.all("budget")]}
+
+
+def cmd_forecast(args):
+    from spend import project_spend, forecast
+    spend = project_spend(_runs_dir(args))
+    return forecast(spend["runs"], horizon=args.horizon)
 
 
 def build_parser():
@@ -800,6 +830,21 @@ def build_parser():
     sp = sub.add_parser("trace")
     sp.add_argument("run")
     sp.set_defaults(fn=cmd_trace)
+
+    sp = sub.add_parser("spend")
+    sp.add_argument("--last", type=int, default=None)
+    sp.set_defaults(fn=cmd_spend)
+    sp = sub.add_parser("budget")
+    bsub = sp.add_subparsers(dest="budget_cmd", required=True)
+    s = bsub.add_parser("set")
+    s.add_argument("name")
+    s.add_argument("--tokens", type=int, default=None)
+    s.add_argument("--cost", type=float, default=None)
+    s.set_defaults(fn=cmd_budget_set)
+    bsub.add_parser("ls").set_defaults(fn=cmd_budget_ls)
+    sp = sub.add_parser("forecast")
+    sp.add_argument("--horizon", type=int, default=10)
+    sp.set_defaults(fn=cmd_forecast)
 
     return p
 

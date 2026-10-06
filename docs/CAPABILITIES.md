@@ -280,3 +280,12 @@ lives, and how to see it working. The grand integration
 | Dispatch claims survive dead peers | `dispatch.py` | `requeue_stale` |
 | Lost responses tell the truth via the ledger | `recovery.py` | no phantom outcomes |
 | The recovery drill demo | `demo/recovery_drill.py` | 4 kills, 4 recoveries |
+
+## The budget economy (M38)
+
+| Capability | Module | Notes |
+|---|---|---|
+| Spend derived from journals (tokens, cost, turns) | `spend.py` | cached turns excluded |
+| Budget artifacts enforced at admission | `scheduler.py`, `spend.py` | `quota.exceeded` names the numbers |
+| Trend forecasts labeled as estimates | `spend.py` | `forecast(horizon)` |
+| `harness spend / budget set,ls / forecast` | `harness_cli.py` | `--json` + exit codes |

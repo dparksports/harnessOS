@@ -166,6 +166,7 @@ class RunManager:
         with self._lock:
             self._ensure_open()
             self.sysj.reload()  # seq/prev come from the file, not memory
+            self._budget_check(spec)
             if self.project_quota_tokens is not None:
                 used = sum(
                     int(r["payload"].get("tokens_in", 0))
@@ -339,6 +340,29 @@ class RunManager:
                         and payload.get("run_id") == spec.run_id:
                     caps.pop(payload.get("capability_key"), None)
         return caps
+
+    def _budget_check(self, spec) -> None:
+        """M38-1: a run whose capabilities name a budget artifact is
+        admitted only if the project's derived spend fits the declared
+        ceilings. Over-budget runs are denied at admission — on the
+        record, with the numbers."""
+        budget_name = (spec.capabilities or {}).get("budget")
+        if not budget_name:
+            return
+        art = self.registry.by_name(budget_name)
+        if art is None or art["kind"] != "budget":
+            return
+        from spend import project_spend, check_budget
+        spend = project_spend(self.runs_dir)
+        ok, reason = check_budget(spend["total"],
+                                  dict(art["content"], name=budget_name))
+        if not ok:
+            from protocol import QUOTA_EXCEEDED
+            reason = f"run {spec.run_id!r} denied: {reason}"
+            self.sysj.append(QUOTA_EXCEEDED, {
+                "run_id": spec.run_id, "budget": budget_name,
+                "reason": reason})
+            raise ValueError(reason)
 
     def _inject_policy(self, capabilities: dict) -> dict:
         """M25-1: resolve a run's `policy_pack` name into the pack's rules
