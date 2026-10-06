@@ -152,11 +152,15 @@ def _model_from(args):
 
 def cmd_run_submit(args):
     mgr = _manager(args)
-    from scheduler import RunSpec
+    from scheduler import RunSpec, dry_run_report
     from ledger import LogicalClock
     caps = _caps_from(args.cap)
     if args.unattended:
         caps["unattended"] = True
+    if args.dry_run:
+        return dry_run_report(args.goal, caps,
+                              _steps_from(args.steps_file, args.goal),
+                              max_tokens=args.max_tokens)
     run_id = args.run_id
     model = _model_from(args)
     steps = _steps_from(args.steps_file, args.goal) if not model else None
@@ -871,6 +875,8 @@ def build_parser():
     s.add_argument("--ask-on", help="comma-separated intent kinds that "
                                     "require human approval")
     s.add_argument("--unattended", action="store_true")
+    s.add_argument("--dry-run", action="store_true",
+                   help="decide every step, execute nothing")
     s.set_defaults(fn=cmd_run_submit)
     s = runsub.add_parser("status")
     s.add_argument("run_id")

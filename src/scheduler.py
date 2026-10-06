@@ -115,6 +115,37 @@ def _plan(manifest, params):
     return plan
 
 
+def dry_run_report(goal, capabilities, steps, max_turns=20,
+                   max_tokens=None):
+    """M48: what WOULD this run do? Every intent decided against the
+    declared capabilities; estimates only — nothing executes, nothing
+    journals."""
+    from monitor import decide
+    from context import estimate_tokens
+    steps = list(steps or [])
+    verdicts = []
+    would_finish = False
+    for i, step in enumerate(steps):
+        if step.get("kind") == "final":
+            would_finish = True
+            verdicts.append({"step": i, "kind": "final",
+                             "decision": "finish",
+                             "answer": step.get("answer", "")})
+            continue
+        intent = step.get("intent", {})
+        decision = decide(intent, capabilities)
+        verdicts.append({"step": i,
+                         "kind": intent.get("kind", "?"),
+                         "decision": decision["decision"],
+                         "reason": decision.get("reason", "")})
+    tokens = sum(estimate_tokens(json.dumps(s, sort_keys=True))
+                 for s in steps)
+    return {"goal": goal, "steps": len(steps), "verdicts": verdicts,
+            "would_finish": would_finish,
+            "estimated_tokens": tokens,
+            "note": "dry run — nothing executed, nothing journaled"}
+
+
 def drain_order(pending):
     """M45: fair share — distinct owners interleave round-robin first;
     within a lane, priority sorts (stably, so FIFO holds for ties). One

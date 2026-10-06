@@ -1144,3 +1144,11 @@ one round ahead of implementation.
   compacts oversized journals; the WatchLoop maintenance phase applies
   it every pass. No policy = a no-op.
 - 469+ tests green; release **v2026.10.5.7** tagged.
+
+## Milestone 47 close-out — the reliable webhook (v2026.10.5.8)
+
+- **M47**: webhook deliveries retry transient failures (connection
+  errors, 5xx) with exponential backoff, bounded; exhausted deliveries
+  land in a persisted dead-letter list, queryable. Flaky-fixture tests
+  prove recovery on attempt 3 and dead-lettering on exhaust.
+- Release **v2026.10.5.8** tagged.

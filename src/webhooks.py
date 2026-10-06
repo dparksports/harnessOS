@@ -17,12 +17,16 @@ class WebhookRegistry:
     def _load(self):
         if os.path.exists(self.path):
             with open(self.path) as f:
-                self.subscribers = json.load(f).get("subscribers", [])
+                data = json.load(f)
+            self.subscribers = data.get("subscribers", [])
+            self.dead_letters = data.get("dead_letters", [])
 
     def save(self):
         os.makedirs(os.path.dirname(self.path), exist_ok=True)
         with open(self.path, "w") as f:
-            json.dump({"subscribers": self.subscribers}, f, indent=1)
+            json.dump({"subscribers": self.subscribers,
+                   "dead_letters": getattr(self, "dead_letters", [])},
+                  f, indent=1)
 
     def register(self, url, event_types=None):
         entry = {"url": url, "event_types": event_types or ["*"]}
@@ -30,17 +34,40 @@ class WebhookRegistry:
         self.save()
         return entry
 
-    def notify(self, event_type, payload):
+    def notify(self, event_type, payload, max_retries=3,
+               backoff_s=0.1):
+        """M47: transient failures retry with exponential backoff;
+        exhausted deliveries land in the dead-letter list (persisted,
+        queryable) — never silently lost."""
+        import time
+        dead = []
         for sub in self.subscribers:
             types = sub.get("event_types", ["*"])
-            if "*" in types or event_type in types:
+            if "*" not in types and event_type not in types:
+                continue
+            delivered = False
+            last_error = None
+            for attempt in range(max_retries):
                 try:
                     req = Request(sub["url"],
                                   data=json.dumps(payload).encode(),
-                                  headers={"Content-Type": "application/json"})
+                                  headers={"Content-Type":
+                                           "application/json"})
                     urlopen(req, timeout=10)
-                except Exception:
-                    pass  # webhook delivery is best-effort
+                    delivered = True
+                    break
+                except Exception as e:  # noqa: BLE001
+                    last_error = str(e)[:120]
+                    time.sleep(backoff_s * (2 ** attempt))
+            if not delivered:
+                dead.append({"event_type": event_type, "url": sub["url"],
+                             "payload": payload, "error": last_error,
+                             "attempts": max_retries})
+        if dead:
+            self.dead_letters = getattr(self, "dead_letters", [])
+            self.dead_letters.extend(dead)
+            self.save()
+        return dead
 
 
 class _WebhookTestServer(BaseHTTPRequestHandler):

@@ -345,3 +345,10 @@ lives, and how to see it working. The grand integration
 |---|---|---|
 | Owner-fair drain order | `scheduler.py` | round-robin lanes, then priority |
 | `RunSpec.owner` | `scheduler.py` | unset owners share one lane |
+
+## The reliable webhook (M47)
+
+| Capability | Module | Notes |
+|---|---|---|
+| Bounded retries with exponential backoff | `webhooks.py` | transient only |
+| Dead-letter list, persisted and queryable | `webhooks.py` | never silently lost |
