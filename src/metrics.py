@@ -105,4 +105,76 @@ def export_metrics(runs_dir: str) -> str:
         safe = outcome.replace("-", "_").replace(" ", "_")
         lines.append(f'harnessos_runs_by_outcome{{outcome="{safe}"}} {count}')
 
+    # M51: run duration histogram, per-workflow counters, budget gauges
+    durations = []
+    by_workflow = {}
+    budgets = {}
+    registry_journal = os.path.join(runs_dir, "registry.journal.jsonl")
+    workflow_names = {}
+    if os.path.isfile(registry_journal):
+        with open(registry_journal) as f:
+            for line in f:
+                if not line.strip():
+                    continue
+                rec = json.loads(line)
+                if rec["type"] == "registry.published" and \
+                        rec["payload"].get("kind") == "workflow":
+                    workflow_names[rec["payload"]["name"]] = True
+    run_recs = {}
+    for root, dirs, files in os.walk(runs_dir):
+        dirs[:] = [d for d in dirs
+                   if d not in ("workspace", "artifacts", "artifact-store")]
+        for name in sorted(files):
+            if name != "journal.jsonl":
+                continue
+            jp = os.path.join(root, name)
+            run_id = os.path.basename(root)
+            with open(jp) as f:
+                recs = [json.loads(l) for l in f if l.strip()]
+            run_recs[run_id] = recs
+    for run_id, recs in run_recs.items():
+        started = finished = None
+        wf = None
+        for rec in recs:
+            p = rec.get("payload", {})
+            if rec["type"] == "run.started":
+                started = rec["ts"]
+                goal = p.get("goal", "")
+                if goal.startswith("workflow "):
+                    wf = goal[len("workflow "):]
+            elif rec["type"] == "run.finished":
+                finished = rec["ts"]
+        if started and finished:
+            from datetime import datetime
+            try:
+                dur = (datetime.fromisoformat(finished)
+                       - datetime.fromisoformat(started)).total_seconds()
+                durations.append(dur)
+            except ValueError:
+                pass
+        if wf:
+            by_workflow[wf] = by_workflow.get(wf, 0) + 1
+    for run_id, recs in run_recs.items():
+        for rec in recs:
+            pass
+    # budget gauges from the registry
+    budgets = {}
+    from registry import Registry
+    reg = Registry(runs_dir)
+    for art in reg.all("budget"):
+        budgets[art["name"]] = art["content"]
+    lines.append("# HELP harnessos_run_duration_seconds Run durations")
+    lines.append("# TYPE harnessos_run_duration_seconds histogram")
+    buckets = [1, 5, 10, 30, 60, 300, float("inf")]
+    counts = [sum(1 for d in durations if d <= b) for b in buckets]
+    for b, c in zip(buckets, counts):
+        label = "+Inf" if b == float("inf") else str(b)
+        lines.append(f'harnessos_run_duration_seconds_bucket{{le="{label}"}} {c}')
+    lines.append(f"harnessos_run_duration_seconds_count {len(durations)}")
+    for wf, count in sorted(by_workflow.items()):
+        lines.append(f'harnessos_workflow_runs_total{{workflow="{wf}"}} {count}')
+    for name, content in sorted(budgets.items()):
+        ceiling = content.get("tokens")
+        if ceiling is not None:
+            lines.append(f'harnessos_budget_tokens{{budget="{name}"}} {ceiling}')
     return "\n".join(lines) + "\n"

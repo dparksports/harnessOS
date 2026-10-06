@@ -373,3 +373,10 @@ lives, and how to see it working. The grand integration
 |---|---|---|
 | Self-contained audit bundles | `merkle.py` | records + chain verdict + Merkle manifest |
 | `harness audit-export <run> [--out file]` | `harness_cli.py` | |
+
+## The metrics v2 (M51)
+
+| Capability | Module | Notes |
+|---|---|---|
+| Run duration histogram | `metrics.py` | Prometheus buckets |
+| Per-workflow counters, budget gauges | `metrics.py` | |

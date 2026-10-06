@@ -1178,3 +1178,10 @@ one round ahead of implementation.
   inclusion-proof logic as tools/verify_attestation.py.
 - `harness audit-export <run> [--out file]`; unknown runs exit 1.
 - 475+ tests green; release **v2026.10.5.11** tagged.
+
+## Milestone 51 close-out — the metrics v2 (v2026.10.5.12)
+
+- **M51**: `export_metrics` gains run-duration histogram buckets,
+  per-workflow run counters, and budget-consumption gauges (read from
+  the registry content store).
+- Release **v2026.10.5.12** tagged.
