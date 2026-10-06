@@ -1128,3 +1128,10 @@ one round ahead of implementation.
 - **M44-3**: 466 tests green; all 44 demos PASS; release
   **v2026.10.5.5** tagged and pushed.
 - **Acceptance:** 466 tests green; all demos PASS.
+
+## Milestone 45 close-out — the fair share (v2026.10.5.6)
+
+- **M45**: `drain_order(pending)` — distinct owners interleave
+  round-robin before priority and FIFO; RunSpec gains `owner`. One
+  owner's 10-run bulk cannot starve another owner's single run.
+- 466+ tests green; all demos PASS; release **v2026.10.5.6** tagged.

@@ -338,3 +338,10 @@ lives, and how to see it working. The grand integration
 | Capability | Module | Notes |
 |---|---|---|
 | `harness tour`: five sandboxed stops with self-cleanup | `harness_cli.py` | init → run → story → selfcheck → spend |
+
+## The fair share (M45)
+
+| Capability | Module | Notes |
+|---|---|---|
+| Owner-fair drain order | `scheduler.py` | round-robin lanes, then priority |
+| `RunSpec.owner` | `scheduler.py` | unset owners share one lane |

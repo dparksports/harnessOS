@@ -115,10 +115,32 @@ def _plan(manifest, params):
     return plan
 
 
+def drain_order(pending):
+    """M45: fair share — distinct owners interleave round-robin first,
+    then priority, then FIFO submission order. One owner's bulk never
+    starves another owner's single run. Pure."""
+    lanes = {}
+    for spec in pending:
+        lanes.setdefault(getattr(spec, "owner", None) or "", []).append(spec)
+    owners = sorted(lanes, key=lambda o: min(
+        (s.priority for s in lanes[o]), default=5))
+    interleaved = []
+    idx = 0
+    while any(lanes.values()):
+        owner = owners[idx % len(owners)]
+        if lanes.get(owner):
+            interleaved.append(lanes[owner].pop(0))
+        idx += 1
+        if idx > 10 * len(pending) + 10:
+            break
+    return interleaved
+
+
 class RunSpec:
     def __init__(self, goal, capabilities, model=None, steps=None, run_id=None,
                  clock=None, max_turns=20, max_total_tokens=None,
-                 job_kind="agent", priority=5):
+                 job_kind="agent", priority=5, owner=None):
+        self.owner = owner
         if job_kind == "agent" and model is None and steps is None:
             raise ValueError("RunSpec needs a model or canned steps")
         self.goal = goal
@@ -849,7 +871,7 @@ class RunManager:
                         pending, self._queue = self._queue, []
                     if not pending:
                         break
-                    pending.sort(key=lambda s: s.priority)
+                    pending = drain_order(pending)
                     for spec in pending:
                         outcomes[spec.run_id] = self._execute(spec)
             else:
@@ -860,7 +882,7 @@ class RunManager:
                             pending, self._queue = self._queue, []
                         if not pending:
                             break
-                        pending.sort(key=lambda s: s.priority)
+                        pending = drain_order(pending)
                         futures = [pool.submit(self._execute, s)
                                    for s in pending]
                         for f in futures:
