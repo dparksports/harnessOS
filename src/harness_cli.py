@@ -844,6 +844,9 @@ def cmd_tour(args):
     print("  the tour ends here — the sandbox cleaned itself up. "
           "`harness init` starts your real project.")
     return {"stops": len(stops), "completed": True}
+def cmd_search(args):
+    return {"results": _manager(args).registry.search(args.query,
+                                                      kind=args.kind)}
 
 
 def build_parser():
@@ -1044,6 +1047,11 @@ def build_parser():
 
     sp = sub.add_parser("tour")
     sp.set_defaults(fn=cmd_tour)
+
+    sp = sub.add_parser("search")
+    sp.add_argument("query")
+    sp.add_argument("--kind")
+    sp.set_defaults(fn=cmd_search)
 
     return p
 

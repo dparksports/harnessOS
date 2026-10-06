@@ -359,3 +359,10 @@ lives, and how to see it working. The grand integration
 |---|---|---|
 | Plan-time decisions without execution | `scheduler.py` | `dry_run_report` |
 | `harness run submit --dry-run` | `harness_cli.py` | estimates only |
+
+## The artifact search (M49)
+
+| Capability | Module | Notes |
+|---|---|---|
+| Name/kind/content-substring search | `registry.py` | deterministic order |
+| `harness search <q> [--kind k]` | `harness_cli.py` | |

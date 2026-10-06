@@ -1162,3 +1162,10 @@ one round ahead of implementation.
 - Tests prove a denial visible in the report with no files created,
   and that a dry run followed by the real run both work.
 - Release **v2026.10.5.9** tagged.
+
+## Milestone 49 close-out — the artifact search (v2026.10.5.10)
+
+- **M49**: `registry.search(q, kind)` — name/kind/content-substring
+  matching in deterministic (kind, name) order; `harness search <q>
+  [--kind k]`.
+- 471+ tests green; release **v2026.10.5.10** tagged.

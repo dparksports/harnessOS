@@ -272,6 +272,21 @@ class Registry:
                     canonicalize(art["content"])).hexdigest(),
                 "skill": art["content"]}
 
+    def search(self, q, kind=None) -> list:
+        """M49: find artifacts by name/kind substring and content
+        substring, deterministic order (kind, name)."""
+        q_lower = q.lower()
+        out = []
+        for art in self.all_artifacts():
+            if kind and art["kind"] != kind:
+                continue
+            if q_lower in art["name"].lower() or \
+                    q_lower in json.dumps(art["content"],
+                                          default=str).lower():
+                out.append({"name": art["name"], "kind": art["kind"],
+                            "artifact_id": art["artifact_id"]})
+        return sorted(out, key=lambda a: (a["kind"], a["name"]))
+
     def all_artifacts(self) -> list:
         """Every published artifact, one entry per (name, artifact_id)
         pair — the full universe for graph queries."""
