@@ -211,11 +211,13 @@ class Effector:
                   "passed": all(r["passed"] for r in results)}
         report["content_sha256"] = "sha256:" + _hl.sha256(
             json.dumps(report, sort_keys=True).encode("utf-8")).hexdigest()
+        suite_art = registry.by_name(intent["suite_name"])
         registered = registry.register(
             "eval_report",
             f"{intent['model_name']}.{intent['suite_name']}.report",
             report, created_by=run_id or "unknown",
-            parents=[model["artifact_id"]])
+            parents=[model["artifact_id"], suite_art["artifact_id"]]
+            if suite_art else [model["artifact_id"]])
         # M9-2 unification: the gate verdict is itself a verified/rejected
         # fact in the ledger, so gate_status reads facts like every other
         # verified claim

@@ -757,6 +757,19 @@ def cmd_deps(args):
     return {"artifact": args.name, label: result,
             "count": len(result), "topological_order":
             topological_order(graph) if args.order else None}
+# -- the garbage collector (M42) --------------------------------------------
+
+def cmd_gc(args):
+    from collector import gc_plan, sweep
+    registry = _manager(args).registry
+    pins = [p.strip() for p in args.pin or []]
+    plan = gc_plan(registry, pins=pins)
+    if not args.commit:
+        return {"commit": False, "would_move": plan["collect"],
+                "keep": len(plan["keep"]), "pinned": plan["pinned"]}
+    result = sweep(registry, plan, _runs_dir(args), commit=True)
+    return {"commit": True, "moved": result["moved"],
+            "trash": result.get("trash")}
 
 
 def build_parser():
@@ -937,6 +950,13 @@ def build_parser():
     sp.add_argument("--dependents", action="store_true")
     sp.add_argument("--order", action="store_true")
     sp.set_defaults(fn=cmd_deps)
+
+    sp = sub.add_parser("gc")
+    sp.add_argument("--commit", action="store_true",
+                    help="without this flag: dry-run only")
+    sp.add_argument("--pin", action="append", default=[],
+                    help="pin an artifact name (repeatable)")
+    sp.set_defaults(fn=cmd_gc)
 
     return p
 

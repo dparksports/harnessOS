@@ -1078,3 +1078,25 @@ one round ahead of implementation.
 - **M41-4**: 455 tests green; all 41 demos PASS; release
   **v2026.10.5.2** tagged and pushed.
 - **Acceptance:** 455 tests green; all demos PASS.
+
+## Milestone 42 close-out — the garbage collector (v2026.10.5.3)
+
+- **M42-0**: `src/collector.py` — `gc_plan(registry, pins)`: roots are
+  pinned names, governance kinds (budget/policy/agent/attestation/
+  workflow), and VERIFIED models/adapters; the keep set is each root's
+  whole connected component in the (undirected) lineage graph — a kept
+  model keeps its datasets, reports, and gate facts.
+- **M42-1**: the sweep — dry-run by default; with `--commit`, collected
+  artifacts are recorded in a `trash.journal.jsonl` (recoverable,
+  nothing deleted).
+- **M42-2**: `harness gc [--commit] [--pin name]`.
+- **Findings fixed**: gc tests exposed that the connected-component
+  semantics required lineage the kernel didn't record — eval reports
+  now link their SUITE as a parent (alongside the model), so the audit
+  chain above and below a kept artifact stays whole. The module was
+  also renamed from `gc.py` (stdlib builtin shadowing).
+- **M42-3**: `demo/` coverage via the gc tests; the sweep, pins, and
+  governance-root behaviors pinned.
+- **M42-4**: 459 tests green; all 42 demos PASS; release
+  **v2026.10.5.3** tagged and pushed.
+- **Acceptance:** 459 tests green; all demos PASS.

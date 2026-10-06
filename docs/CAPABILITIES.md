@@ -315,3 +315,12 @@ lives, and how to see it working. The grand integration
 | Cycle detection + topological order | `deps.py` | invariant guard |
 | Transitive dependencies/dependents | `deps.py` | impact analysis |
 | `harness deps <name> [--dependents] [--order]` | `harness_cli.py` | |
+
+## The garbage collector (M42)
+
+| Capability | Module | Notes |
+|---|---|---|
+| Reachability-gated collection planning | `collector.py` | roots: pins + governance kinds + verified models |
+| Connected-component keep sets (undirected lineage BFS) | `collector.py` | audit trail survives with its root |
+| Dry-run default; recoverable trash on commit | `collector.py` | nothing deleted |
+| `harness gc [--commit] [--pin name]` | `harness_cli.py` | |

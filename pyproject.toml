@@ -20,7 +20,7 @@ harnessos = "cli:main"
 [tool.setuptools]
 py-modules = [
     "agent", "archspec", "auto", "backup", "bench", "chaos", "cli",
-    "client", "context", "dispatch", "distiller", "doctor", "effector",
+    "client", "collector", "context", "dispatch", "distiller", "doctor", "effector",
     "federation", "fleet", "harness_cli", "harness_meta", "improvement",
     "integration", "learning", "ledger", "manifest", "memory", "metrics",
     "migrations", "model", "monitor", "plugins", "policy", "profiler",
