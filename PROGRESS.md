@@ -1114,3 +1114,17 @@ one round ahead of implementation.
 - **M43-4**: 464 tests green; all 43 demos PASS; release
   **v2026.10.5.4** tagged and pushed.
 - **Acceptance:** 464 tests green; all demos PASS.
+
+## Milestone 44 close-out — the tour (v2026.10.5.5)
+
+- **M44-0**: `harness tour` — the OS introduces itself: a temp project,
+  five stops (init, run submit, story, selfcheck, spend), each printing
+  one line of evidence; the sandbox cleans itself up. Nested CLI
+  invocations go through `_invoke` (which injects `--json` — the M24
+  lazy-output lesson again).
+- **M44-1**: all five stops verified in the suite, including
+  repeatability (two tours back to back).
+- **M44-2**: `demo/tour_demo.py` — the tour run as the closing proof.
+- **M44-3**: 466 tests green; all 44 demos PASS; release
+  **v2026.10.5.5** tagged and pushed.
+- **Acceptance:** 466 tests green; all demos PASS.

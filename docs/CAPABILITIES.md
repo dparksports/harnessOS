@@ -332,3 +332,9 @@ lives, and how to see it working. The grand integration
 | Workspace manifests (path -> sha256) | `ws.py` | derived on demand |
 | Added/removed/changed diff between runs | `ws.py` | `ws_diff` |
 | `harness ws <run>` / `harness ws-diff <a> <b>` | `harness_cli.py` | |
+
+## The tour (M44)
+
+| Capability | Module | Notes |
+|---|---|---|
+| `harness tour`: five sandboxed stops with self-cleanup | `harness_cli.py` | init → run → story → selfcheck → spend |
