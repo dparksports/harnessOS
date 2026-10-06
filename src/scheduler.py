@@ -815,9 +815,12 @@ class RunManager:
                     "weights": {"w": result["w"], "b": result["b"]},
                     "spec": spec.train_spec,
                     "dataset_name": spec.dataset_name}
+                dataset_art = self.registry.by_name(spec.dataset_name)
                 registered = self.registry.register(
                     "model", spec.model_name, model_content,
                     created_by=spec.run_id,
+                    parents=[dataset_art["artifact_id"]]
+                    if dataset_art else None,
                     gate={"suite_name": spec.suite_name} if spec.suite_name
                     else None)
             journal.append(TRAIN_FINISHED, {

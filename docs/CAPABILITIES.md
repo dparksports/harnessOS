@@ -306,3 +306,12 @@ lives, and how to see it working. The grand integration
 | `harness selfcheck`: whole-OS battery | `harness_cli.py` | exit 2 names the broken journal |
 | Deprecation discipline on the legacy entry point | `cli.py` | stderr notice, still functional |
 | Changelog + README on the calendar release line | `CHANGELOG.md`, `README.md` | |
+
+## The dependency graph (M41)
+
+| Capability | Module | Notes |
+|---|---|---|
+| Lineage as a queryable DAG | `deps.py` | `Registry.all_artifacts` universe |
+| Cycle detection + topological order | `deps.py` | invariant guard |
+| Transitive dependencies/dependents | `deps.py` | impact analysis |
+| `harness deps <name> [--dependents] [--order]` | `harness_cli.py` | |

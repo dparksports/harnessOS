@@ -739,6 +739,24 @@ def cmd_selfcheck(args):
     if not healthy:
         raise CheckFailure(payload)
     return payload
+# -- the dependency graph (M41) ---------------------------------------------
+
+def cmd_deps(args):
+    from deps import (build_graph, detect_cycles, topological_order,
+                      dependencies, dependents)
+    graph = build_graph(_manager(args).registry)
+    cycles = detect_cycles(graph)
+    if cycles:
+        raise UsageError(f"artifact graph has cycles: {cycles}")
+    if args.dependents:
+        result = sorted(dependents(graph, args.name))
+        label = "dependents"
+    else:
+        result = sorted(dependencies(graph, args.name))
+        label = "dependencies"
+    return {"artifact": args.name, label: result,
+            "count": len(result), "topological_order":
+            topological_order(graph) if args.order else None}
 
 
 def build_parser():
@@ -913,6 +931,12 @@ def build_parser():
 
     sp = sub.add_parser("selfcheck")
     sp.set_defaults(fn=cmd_selfcheck)
+
+    sp = sub.add_parser("deps")
+    sp.add_argument("name")
+    sp.add_argument("--dependents", action="store_true")
+    sp.add_argument("--order", action="store_true")
+    sp.set_defaults(fn=cmd_deps)
 
     return p
 

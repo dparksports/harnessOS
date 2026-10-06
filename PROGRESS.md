@@ -1059,3 +1059,22 @@ one round ahead of implementation.
 - **M40-4**: 450 tests green; all 41 demos PASS; release
   **v2026.10.5.1** tagged and pushed.
 - **Acceptance:** 450 tests green; all demos PASS.
+
+## Milestone 41 close-out — the dependency graph (v2026.10.5.2)
+
+- **M41-0**: `src/deps.py` — `build_graph(registry)` turns lineage into
+  a name-level DAG; `Registry.all_artifacts()` enumerates the full
+  (id, name) universe.
+- **M41-1**: `detect_cycles` guards the acyclicity invariant (content
+  addressing prevents real cycles; the checker proves it);
+  `topological_order` produces a valid build order and refuses cyclic
+  graphs.
+- **M41-2**: `dependencies(name)` and `dependents(name)` — transitive
+  closures for "what does this need" and "what breaks if this changes".
+- **Kernel find**: trained models never recorded their dataset as a
+  lineage parent — `_run_training` now links them, so the model's DAG
+  reaches its data.
+- **M41-3**: `harness deps <name> [--dependents] [--order]`.
+- **M41-4**: 455 tests green; all 41 demos PASS; release
+  **v2026.10.5.2** tagged and pushed.
+- **Acceptance:** 455 tests green; all demos PASS.

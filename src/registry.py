@@ -272,6 +272,22 @@ class Registry:
                     canonicalize(art["content"])).hexdigest(),
                 "skill": art["content"]}
 
+    def all_artifacts(self) -> list:
+        """Every published artifact, one entry per (name, artifact_id)
+        pair — the full universe for graph queries."""
+        out = []
+        seen = set()
+        for rec in self._all_records():
+            payload = rec["payload"]
+            key = (payload["artifact_id"], payload["name"])
+            if key in seen:
+                continue
+            seen.add(key)
+            art = self.by_id(payload["artifact_id"])
+            if art is not None:
+                out.append(art)
+        return out
+
     def all(self, kind: str) -> list:
         """One entry per published NAME. Content addressing means identical
         content shares one artifact id (two names may alias the same weights);
