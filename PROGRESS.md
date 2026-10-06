@@ -1013,3 +1013,28 @@ one round ahead of implementation.
   tagged and pushed. M39 prompt chain (the self-tuning edge) designed
   next.
 - **Acceptance:** 439 tests green; all demos PASS.
+
+## Milestone 39 close-out — the conditional engine (v2026.10.5)
+
+- **M39-0**: `when` conditions — a manifest step declares
+  `when: {param, equals|in}` and is included only when the run's
+  declared input matches. Conditions evaluate at plan time against
+  declared inputs; no runtime surprises.
+- **M39-1**: `foreach` expansion — a step fans out over a declared list
+  input with `as` binding, one intent set per item in list order.
+- **M39-2**: the journaled plan — when a manifest uses conditions or
+  expansion, the resolved plan (every step, included or skipped, plus
+  expansion targets) is journaled as `workflow.plan` before execution.
+  The audit trail shows exactly which steps ran and why.
+- **M39-3**: check_coverage validates the new shapes — a `when` on an
+  undeclared param, a missing clause, or a `foreach` over an undeclared
+  input is rejected before any run exists; a non-list `foreach` is
+  refused at plan time.
+- **M39-4**: `demo/engine_demo.py` — one manifest, three input shapes:
+  the verbose branch taken (plan says included), skipped (plan says
+  excluded), and a three-host fan-out (plan lists the expansion).
+- **M39-5**: 445 tests green; all 40 demos PASS; release **v2026.10.5**
+  tagged and pushed — the first calendar-versioned release, per the
+  operator's versioning instruction. M40 (the consolidation) designed
+  next.
+- **Acceptance:** 445 tests green; all demos PASS.

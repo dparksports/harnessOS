@@ -16,9 +16,9 @@ from concurrent.futures import ThreadPoolExecutor
 from agent import Agent
 from ledger import Ledger
 from model import CannedModel
-from protocol import (
-    QUOTA_EXCEEDED, SCHED_PREEMPTED, RUN_FORKED, RUN_FINISHED, RUN_REPLAYED, RUN_RESUMED,
-    RUN_STARTED, SCHED_COMPLETED, SCHED_DEQUEUED, SCHED_ENQUEUED,
+from protocol import (QUOTA_EXCEEDED, SCHED_PREEMPTED, RUN_FORKED,
+    RUN_FINISHED, RUN_REPLAYED, RUN_RESUMED, RUN_STARTED,
+    SCHED_COMPLETED, SCHED_DEQUEUED, SCHED_ENQUEUED, WORKFLOW_PLAN,
     TRAIN_CHECKPOINT, TRAIN_EPOCH, TRAIN_FINISHED, TRAIN_STARTED,
 )
 from registry import Registry
@@ -42,9 +42,44 @@ def _subst(value, params):
     return value
 
 
+def _step_included(step, params):
+    """M39-0: a `when` clause includes a step only when the declared
+    param matches. Conditions evaluate against the run's declared
+    inputs at plan time — no runtime surprises."""
+    when = step.get("when")
+    if not when:
+        return True
+    actual = (params or {}).get(when["param"])
+    if "equals" in when:
+        return actual == when["equals"]
+    if "in" in when:
+        return actual in (when["in"] or [])
+    raise ValueError(f"unsupported when clause: {when!r}")
+
+
+def _expand_step(step, params):
+    """M39-1: a `foreach` step fans out over a list input — one intent
+    set per item, `{{<as>}}` substituted, in list order."""
+    intents = []
+    foreach = step.get("foreach")
+    if not foreach:
+        return [_subst(i, params) for i in step.get("intents", [])]
+    items = (params or {}).get(foreach)
+    if not isinstance(items, list):
+        raise ValueError(f"foreach param {foreach!r} must be a list input")
+    as_name = step.get("as") or foreach
+    for item in items:
+        scoped = dict(params or {})
+        scoped[as_name] = item
+        intents.extend(_subst(i, scoped) for i in step.get("intents", []))
+    return intents
+
+
 def _build_steps(manifest, params):
     steps = []
     for step in manifest.get("steps", []):
+        if not _step_included(step, params):
+            continue
         if step.get("kind") == "skill":
             steps.append({"kind": "intent",
                           "intent": {"kind": "skill.run",
@@ -53,13 +88,31 @@ def _build_steps(manifest, params):
                                                       params)},
                           "_id": f"wf-{step['name']}.1"})
         else:
-            for n, intent in enumerate(step.get("intents", []), 1):
+            for n, intent in enumerate(_expand_step(step, params), 1):
                 steps.append({"kind": "intent",
-                              "intent": _subst(intent, params),
+                              "intent": intent,
                               "_id": f"wf-{step['name']}.{n}"})
     steps.append({"kind": "final",
                   "answer": f"workflow {manifest['name']} complete"})
     return steps
+
+
+def _plan(manifest, params):
+    """M39-2: the resolved plan — which steps run and why — recorded
+    before execution when the manifest uses conditions or expansion."""
+    conditional = any(s.get("when") or s.get("foreach")
+                      for s in manifest.get("steps", []))
+    if not conditional:
+        return None
+    plan = []
+    for step in manifest.get("steps", []):
+        entry = {"name": step.get("name"),
+                 "included": _step_included(step, params)}
+        if step.get("foreach") and entry["included"]:
+            entry["expanded_for"] = list(
+                (params or {}).get(step["foreach"]) or [])
+        plan.append(entry)
+    return plan
 
 
 class RunSpec:
@@ -500,6 +553,12 @@ class RunManager:
                 caps[key] = bool(val and caller_capabilities.get(key))
             else:
                 caps[key] = val
+        plan = _plan(manifest, params)
+        if plan is not None:
+            self.sysj.open()  # lazily-opened journal (M24 lesson)
+            self.sysj.append(WORKFLOW_PLAN, {
+                "run_id": run_id, "manifest": manifest["name"],
+                "plan": plan})
         spec = RunSpec(goal=f"workflow {manifest['name']}",
                        capabilities=caps,
                        steps=[] if replay_source

@@ -289,3 +289,12 @@ lives, and how to see it working. The grand integration
 | Budget artifacts enforced at admission | `scheduler.py`, `spend.py` | `quota.exceeded` names the numbers |
 | Trend forecasts labeled as estimates | `spend.py` | `forecast(horizon)` |
 | `harness spend / budget set,ls / forecast` | `harness_cli.py` | `--json` + exit codes |
+
+## The conditional engine (M39)
+
+| Capability | Module | Notes |
+|---|---|---|
+| `when` conditions on manifest steps | `scheduler.py` | plan-time, declared params only |
+| `foreach` fan-out over list inputs | `scheduler.py` | order-preserving, `as` binding |
+| The journaled plan (`workflow.plan`) | `scheduler.py` | resolved steps + expansions recorded |
+| Pre-run validation of conditions/expansions | `manifest.py` | undeclared params rejected |

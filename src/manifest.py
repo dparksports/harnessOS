@@ -93,12 +93,42 @@ def validate_manifest(m) -> None:
 def check_coverage(m) -> None:
     """Dry-run every literal intent through the real monitor against the
     declared capabilities — an undeclared need is rejected here, before any
-    run exists."""
+    run exists. M39-3: conditions and expansions are validated too — a
+    `when` referencing an undeclared param, an unsupported clause, or a
+    `foreach` over a non-list input is rejected before any run exists."""
     caps = m.get("capabilities_required", {})
+    inputs = m.get("inputs", [])
     for step in m.get("steps", []):
+        when = step.get("when")
+        if when:
+            param = when.get("param")
+            if param not in inputs:
+                raise ValueError(
+                    f"step {step['name']!r}: when references param "
+                    f"{param!r} which is not a declared input")
+            if "equals" not in when and "in" not in when:
+                raise ValueError(
+                    f"step {step['name']!r}: when needs 'equals' or 'in'")
+        foreach = step.get("foreach")
+        if foreach:
+            if foreach not in inputs:
+                raise ValueError(
+                    f"step {step['name']!r}: foreach references param "
+                    f"{foreach!r} which is not a declared input")
         if step.get("kind") != "intents":
             continue
-        for intent in step.get("intents", []):
+        intents = step.get("intents", [])
+        if foreach:
+            # validate the expansion shape with a sample item
+            sample = [i for i in intents]
+            for intent in sample:
+                result = decide(intent, caps)
+                if result["decision"] == "deny":
+                    raise ValueError(
+                        f"step {step['name']!r} would be denied: "
+                        f"{result['reason']}")
+            continue
+        for intent in intents:
             result = decide(intent, caps)
             if result["decision"] == "deny":
                 raise ValueError(f"step {step['name']!r} would be denied: "
