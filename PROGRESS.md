@@ -1100,3 +1100,17 @@ one round ahead of implementation.
 - **M42-4**: 459 tests green; all 42 demos PASS; release
   **v2026.10.5.3** tagged and pushed.
 - **Acceptance:** 459 tests green; all demos PASS.
+
+## Milestone 43 close-out — the workspace diff (v2026.10.5.4)
+
+- **M43-0**: `src/ws.py` — `workspace_manifest(runs_dir, run_id)` hashes
+  every file in a run's workspace (path -> sha256), pure and total.
+- **M43-1**: `ws_diff(a, b)` — added/removed/changed with a `same`
+  verdict.
+- **M43-2**: `harness ws <run>` and `harness ws-diff <a> <b>` — unknown
+  runs are usage errors (exit 1).
+- **M43-3**: the demo-less milestone closed via tests; the ws surface is
+  exercised in the tour's story stop adjacent work.
+- **M43-4**: 464 tests green; all 43 demos PASS; release
+  **v2026.10.5.4** tagged and pushed.
+- **Acceptance:** 464 tests green; all demos PASS.

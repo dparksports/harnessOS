@@ -324,3 +324,11 @@ lives, and how to see it working. The grand integration
 | Connected-component keep sets (undirected lineage BFS) | `collector.py` | audit trail survives with its root |
 | Dry-run default; recoverable trash on commit | `collector.py` | nothing deleted |
 | `harness gc [--commit] [--pin name]` | `harness_cli.py` | |
+
+## The workspace diff (M43)
+
+| Capability | Module | Notes |
+|---|---|---|
+| Workspace manifests (path -> sha256) | `ws.py` | derived on demand |
+| Added/removed/changed diff between runs | `ws.py` | `ws_diff` |
+| `harness ws <run>` / `harness ws-diff <a> <b>` | `harness_cli.py` | |

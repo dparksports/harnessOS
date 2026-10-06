@@ -770,6 +770,76 @@ def cmd_gc(args):
     result = sweep(registry, plan, _runs_dir(args), commit=True)
     return {"commit": True, "moved": result["moved"],
             "trash": result.get("trash")}
+# -- the workspace diff (M43) ------------------------------------------------
+
+def cmd_ws(args):
+    from ws import workspace_manifest
+    if not os.path.isdir(os.path.join(_runs_dir(args), args.run)):
+        raise UsageError(f"no run {args.run!r}")
+    manifest = workspace_manifest(_runs_dir(args), args.run)
+    return {"run": args.run, "files": manifest,
+            "count": len(manifest)}
+
+
+def cmd_ws_diff(args):
+    from ws import workspace_manifest, ws_diff
+    for run_id in (args.run_a, args.run_b):
+        if not os.path.isdir(os.path.join(_runs_dir(args), run_id)):
+            raise UsageError(f"no run {run_id!r}")
+    a = workspace_manifest(_runs_dir(args), args.run_a)
+    b = workspace_manifest(_runs_dir(args), args.run_b)
+    return {"a": args.run_a, "b": args.run_b,
+            **ws_diff(a, b)}
+# -- the tour (M44) -----------------------------------------------------------
+
+def _invoke(argv):
+    """Run a nested CLI command, returning (code, parsed payload)."""
+    import io
+    import contextlib
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        code = main(["--json", *argv])
+    out = buf.getvalue().strip()
+    return code, (json.loads(out) if out else None)
+
+
+def cmd_tour(args):
+    """M44: the OS introduces itself — five stops, sandboxed,
+    self-cleaning."""
+    import tempfile
+    stops = []
+    with tempfile.TemporaryDirectory() as sandbox:
+        tour_args = ["--root", sandbox]
+        code, payload = _invoke([*tour_args, "init"])
+        assert code == EXIT_OK and payload["status"] == "initialized"
+        stops.append(("init", "a project scaffolded with config, runs, "
+                              "and a first schedule"))
+        code, payload = _invoke([*tour_args, "run", "submit",
+                                 "--goal", "write the welcome report",
+                                 "--run-id", "welcome"])
+        assert code == EXIT_OK and payload["outcome"] == "finished"
+        stops.append(("run", f"welcome finished — journaled, "
+                             f"{payload['outcome']}"))
+        code, payload = _invoke([*tour_args, "story", "welcome"])
+        assert code == EXIT_OK
+        stops.append(("story", f"{len(payload['story'])} plain-language "
+                               "lines from the logbook"))
+        code, payload = _invoke([*tour_args, "selfcheck"])
+        assert code == EXIT_OK and payload["healthy"]
+        stops.append(("selfcheck", "every journal chain verified"))
+        code, payload = _invoke([*tour_args, "spend"])
+        assert code == EXIT_OK
+        stops.append(("spend", f"{payload['total']['tokens']['in']}+"
+                               f"{payload['total']['tokens']['out']} "
+                               f"tokens, "
+                               f"${payload['total']['cost_usd']:.4f}"))
+    if args.json:
+        return {"stops": [{"stop": s, "evidence": e} for s, e in stops]}
+    for i, (stop, evidence) in enumerate(stops, 1):
+        print(f"  {i}. {stop:<10} {evidence}")
+    print("  the tour ends here — the sandbox cleaned itself up. "
+          "`harness init` starts your real project.")
+    return {"stops": len(stops), "completed": True}
 
 
 def build_parser():
@@ -957,6 +1027,17 @@ def build_parser():
     sp.add_argument("--pin", action="append", default=[],
                     help="pin an artifact name (repeatable)")
     sp.set_defaults(fn=cmd_gc)
+
+    sp = sub.add_parser("ws")
+    sp.add_argument("run")
+    sp.set_defaults(fn=cmd_ws)
+    sp = sub.add_parser("ws-diff")
+    sp.add_argument("run_a")
+    sp.add_argument("run_b")
+    sp.set_defaults(fn=cmd_ws_diff)
+
+    sp = sub.add_parser("tour")
+    sp.set_defaults(fn=cmd_tour)
 
     return p
 
