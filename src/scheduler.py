@@ -116,12 +116,14 @@ def _plan(manifest, params):
 
 
 def drain_order(pending):
-    """M45: fair share — distinct owners interleave round-robin first,
-    then priority, then FIFO submission order. One owner's bulk never
-    starves another owner's single run. Pure."""
+    """M45: fair share — distinct owners interleave round-robin first;
+    within a lane, priority sorts (stably, so FIFO holds for ties). One
+    owner's bulk never starves another owner's single run. Pure."""
     lanes = {}
     for spec in pending:
         lanes.setdefault(getattr(spec, "owner", None) or "", []).append(spec)
+    for lane in lanes.values():
+        lane.sort(key=lambda s: s.priority)
     owners = sorted(lanes, key=lambda o: min(
         (s.priority for s in lanes[o]), default=5))
     interleaved = []
