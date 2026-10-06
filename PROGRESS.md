@@ -1193,3 +1193,15 @@ one round ahead of implementation.
   unfit, 200 with evidence when fit.
 - 3 tests prove ready, unhealthy-503, and liveness-despite-unready.
 - Release **v2026.10.5.13** tagged.
+
+## Milestone 53 close-out — the LTS mark (v2026.10.5.14)
+
+- **M53-0**: `docs/SUPPORT.md` — the support matrix: platforms, Python
+  floor, entry points, and the LTS promises (envelope v1 forever,
+  additive-only migrations, attestations verifiable indefinitely).
+- **M53-1**: the final selfcheck on a fresh install — green. (The repo
+  tree intentionally holds resilience-demo corruption fixtures; the LTS
+  selfcheck verifies a fresh project, not the fixture shelf.)
+- **M53-2**: 483 tests green; all 44 demos PASS; release
+  **v2026.10.5.14** tagged — the long-term support mark. The loop
+  rests here, cursor at M54, mandate intact.

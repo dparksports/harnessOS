@@ -386,3 +386,10 @@ lives, and how to see it working. The grand integration
 | Capability | Module | Notes |
 |---|---|---|
 | Liveness (`/health`) vs readiness (`/v1/ready`) | `server.py` | 503 with findings when unfit |
+
+## The LTS mark (M53)
+
+| Capability | Module | Notes |
+|---|---|---|
+| Support matrix | `docs/SUPPORT.md` | platforms, Python, promises |
+| Final selfcheck on a fresh install | `test_m53_lts.py` | v2026.10.5.14 = LTS |
