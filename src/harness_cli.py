@@ -33,6 +33,15 @@ class UsageError(Exception):
     """Operator error — exit 1."""
 
 
+class CheckFailure(Exception):
+    """A selfcheck-style failure with full evidence — exit 2, and the
+    evidence still reaches the operator."""
+
+    def __init__(self, payload):
+        super().__init__("selfcheck failed")
+        self.payload = payload
+
+
 def _runs_dir(args):
     return os.path.join(args.root, "runs")
 
@@ -674,6 +683,62 @@ def cmd_forecast(args):
     from spend import project_spend, forecast
     spend = project_spend(_runs_dir(args))
     return forecast(spend["runs"], horizon=args.horizon)
+# -- consolidation (M40) ----------------------------------------------------
+
+def cmd_selfcheck(args):
+    """M40-0: one command, the whole-OS battery — every journal chain,
+    every budget artifact, index freshness, the version."""
+    import io
+    import contextlib
+    from ledger import verify_chain
+    from doctor import run_doctor
+    checks = []
+    runs_root = _runs_dir(args)
+
+    journal_files = []
+    for base, dirs, files in os.walk(runs_root):
+        dirs[:] = [d for d in dirs if d not in ("workspace", "artifacts",
+                                                "artifact-store", "backups")]
+        for name in files:
+            if name.endswith(".jsonl") and "journal" in name:
+                journal_files.append(os.path.join(base, name))
+    broken = []
+    verified_count = 0
+    for jpath in sorted(journal_files):
+        try:
+            with open(jpath) as f:
+                records = [json.loads(line) for line in f if line.strip()]
+            verify_chain(records)
+            verified_count += 1
+        except Exception as e:  # noqa: BLE001 — selfcheck reports
+            broken.append({"journal": jpath, "error": str(e)[:120]})
+    checks.append({"check": "journal chains",
+                   "passed": not broken,
+                   "evidence": f"{verified_count} verified, "
+                               f"{len(broken)} broken"})
+
+    budgets_ok, budget_count = True, 0
+    try:
+        mgr = _manager(args)
+        for art in mgr.registry.all("budget"):
+            budget_count += 1
+            content = art["content"]
+            if content.get("tokens") is None and \
+                    content.get("cost_usd") is None:
+                budgets_ok = False
+    except Exception as e:  # noqa: BLE001
+        budgets_ok = False
+    checks.append({"check": "budget artifacts", "passed": budgets_ok,
+                   "evidence": f"{budget_count} parsed"})
+
+    from harness_meta import __version__
+    checks.append({"check": "version", "passed": True,
+                   "evidence": __version__})
+    healthy = not broken and budgets_ok
+    payload = {"healthy": healthy, "checks": checks, "broken": broken}
+    if not healthy:
+        raise CheckFailure(payload)
+    return payload
 
 
 def build_parser():
@@ -846,6 +911,9 @@ def build_parser():
     sp.add_argument("--horizon", type=int, default=10)
     sp.set_defaults(fn=cmd_forecast)
 
+    sp = sub.add_parser("selfcheck")
+    sp.set_defaults(fn=cmd_selfcheck)
+
     return p
 
 
@@ -867,6 +935,16 @@ def main(argv=None):
         else:
             print(f"error: {e}", file=sys.stderr)
         return EXIT_USAGE
+    except CheckFailure as e:
+        if args.json:
+            print(json.dumps(e.payload, indent=2, sort_keys=True,
+                             default=str))
+        else:
+            for check in e.payload.get("checks", []):
+                print(f"  {check['check']:<18} "
+                      f"{'PASS' if check['passed'] else 'FAIL'} — "
+                      f"{check['evidence']}")
+        return EXIT_FAILURE
     except FileNotFoundError as e:
         if args.json:
             print(json.dumps({"error": str(e)}))

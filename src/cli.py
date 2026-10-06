@@ -129,6 +129,8 @@ def audit_trail(records):
 
 
 def main():
+    import sys as _sys
+    print("DEPRECATED: the `harnessos` entry point is superseded by `harness` — same ledger, better surface.", file=_sys.stderr)
     args = sys.argv[1:]
     if not args or args[0] not in ("replay", "profile", "search",
                                    "cost-curve", "approvals", "approve",

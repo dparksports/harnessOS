@@ -11,11 +11,13 @@ journaled durably. The result: every side effect is attributable to a capability
 grant, every refusal is on the record, and any run can be killed and resumed
 exactly where it left off.
 
-**Status: v2.4.0 (Milestone 24)** — 25 milestones designed, 24
-implemented: kernel, platform, federation, learning, social OS, grand
-integration, debt retirement (zero open audit items), living models,
-the always-on OS, and the operator console. Python 3.9, stdlib + numpy +
-requests, zero other dependencies for the TCB.
+**Status: v2026.10.5 (Milestone 39)** — 40 milestones designed, 39
+implemented and published on the calendar line: kernel, platform,
+federation, learning, social OS, grand integration, debt retirement,
+living models, the always-on OS, the operator console, governance,
+certification, readability, the fleet, shipping, authoring, the
+listening edge, the observatory, attestation, recovery, the economy,
+and the conditional engine. Python 3.9; stdlib-only kernel.
 
 ## Quickstart (the operator console)
 

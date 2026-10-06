@@ -298,3 +298,11 @@ lives, and how to see it working. The grand integration
 | `foreach` fan-out over list inputs | `scheduler.py` | order-preserving, `as` binding |
 | The journaled plan (`workflow.plan`) | `scheduler.py` | resolved steps + expansions recorded |
 | Pre-run validation of conditions/expansions | `manifest.py` | undeclared params rejected |
+
+## The consolidation (M40)
+
+| Capability | Module | Notes |
+|---|---|---|
+| `harness selfcheck`: whole-OS battery | `harness_cli.py` | exit 2 names the broken journal |
+| Deprecation discipline on the legacy entry point | `cli.py` | stderr notice, still functional |
+| Changelog + README on the calendar release line | `CHANGELOG.md`, `README.md` | |

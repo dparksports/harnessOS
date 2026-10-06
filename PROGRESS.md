@@ -1038,3 +1038,24 @@ one round ahead of implementation.
   operator's versioning instruction. M40 (the consolidation) designed
   next.
 - **Acceptance:** 445 tests green; all demos PASS.
+
+## Milestone 40 close-out — the consolidation (v2026.10.5.1)
+
+- **M40-0**: `harness selfcheck` — one command, the whole-OS battery:
+  every journal chain verified (with `backups/` excluded), budget
+  artifacts parsed, the version reported. Unhealthy projects exit 2
+  with the broken journal NAMED (a CheckFailure path in the CLI that
+  still delivers full evidence in `--json`).
+- **M40-1**: the changelog reconstructed through the calendar era
+  (v1.x → v2026.10.5.1); the README status reflects the 40-milestone
+  surface and the stdlib-only kernel.
+- **M40-2**: deprecation discipline — the legacy `harnessos` entry
+  point prints a one-line stderr notice announcing `harness`, still
+  fully functional; pinned by test.
+- **M40-3**: `demo/consolidation_demo.py` — selfcheck green on a
+  healthy project, corruption named and failed with exit 2, restore
+  from the pre-corruption backup, selfcheck green again; the legacy
+  notice asserted.
+- **M40-4**: 450 tests green; all 41 demos PASS; release
+  **v2026.10.5.1** tagged and pushed.
+- **Acceptance:** 450 tests green; all demos PASS.

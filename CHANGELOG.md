@@ -3,6 +3,55 @@
 Reconstructed from the build journal (`PROGRESS.md`). The release
 discipline is at the bottom.
 
+## v2026.10.5.1 — the consolidation (M40)
+
+`harness selfcheck` — one command verifying every journal chain, budget
+artifacts, and the version; the legacy `harnessos` entry point announces
+its successor; the changelog and README catch up with the calendar
+release line.
+
+## v2026.10.5 — the conditional engine (M39)
+
+`when` conditions and `foreach` fan-out in workflow manifests, evaluated
+at plan time; the journaled `workflow.plan` recording exactly which
+steps run and why; pre-run validation of conditions and expansions.
+First calendar-versioned release.
+
+## v3.9.0 — the budget economy (M38)
+
+Journal-derived spend; budget artifacts enforced at admission with
+numbered denials; trend forecasts labeled as estimates; the money CLI.
+
+## v3.7.0 — the recovery drill (M37)
+
+Component-level reconciliation: fired-but-unfinished schedule and
+trigger work replayed exactly once from the ledger; dispatch claims
+survive dead peers; lost responses tell the truth via the ledger; the
+four-drill recovery demo.
+
+## v3.6.0 — the attestation OS (M36)
+
+Merkle roots over journal segments; inclusion proofs for any record;
+self-contained signed manifests; the standalone stdlib-only external
+verifier.
+
+## v3.5.0 — the indexed ledger (M35)
+
+Pure query combinator; fingerprint-stamped derived indexes with exact
+fallback; the journal query CLI; the 500k-record scale demo.
+
+## v3.4.0 — the observatory (M34)
+
+Trace ids on causal links with transitive inheritance; causal tree
+reconstruction across runs and dispatch legs; per-segment latency and
+cost attribution; `harness trace`.
+
+## v3.3.0 — the listening OS (M33)
+
+One listener, many workflows; versioned API; per-token rate limits with
+journaled rejections; fleet-of-tokens bearer auth; TLS; HMAC-signed
+webhooks with replay protection.
+
 ## v3.0.0 — the shipped OS (M30)
 
 The OS leaves the repo: installable package with a `harness` console
