@@ -261,6 +261,8 @@ def _decide_raw(intent: dict, capabilities: dict) -> dict:
         return _admit("eval", "evaluation granted")
 
     if kind == "model.infer":
+        if intent.get("model_name") in (caps.get("_retired_models") or set()):
+            return _deny("model retired")
         access = (caps.get("model_access") or {}) \
             .get(intent.get("model_name"))
         if access in ("verified", "creator"):

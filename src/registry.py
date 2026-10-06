@@ -20,7 +20,7 @@ ARTIFACT_KINDS = frozenset({
     "router", "checkpoint", "skill", "fact", "rejected-claim", "workflow",
     "skill_package", "turn_cache", "model_policy", "workflow_cache",
     "policy", "agent", "agent_versions", "journal_index", "attestation",
-    "budget", "retention",
+    "budget", "retention", "registry.tagged", "retirement",
 })
 
 
@@ -272,6 +272,15 @@ class Registry:
                     canonicalize(art["content"])).hexdigest(),
                 "skill": art["content"]}
 
+    def tag(self, name, tags) -> dict:
+        """M56: operator labels on an artifact, journaled."""
+        rec = Registry.tag  # noqa: F841 — placeholder for readability
+        art = self.by_name(name)
+        if art is None:
+            raise ValueError(f"unknown artifact {name!r}")
+        return self.register("registry.tagged", f"tags:{name}",
+                             {"tags": list(tags)}, created_by="operator")
+
     def search(self, q, kind=None) -> list:
         """M49: find artifacts by name/kind substring and content
         substring, deterministic order (kind, name)."""
@@ -280,12 +289,18 @@ class Registry:
         for art in self.all_artifacts():
             if kind and art["kind"] != kind:
                 continue
+            tags = " ".join(self.tags_for(art["name"]))
             if q_lower in art["name"].lower() or \
+                    q_lower in tags.lower() or \
                     q_lower in json.dumps(art["content"],
                                           default=str).lower():
                 out.append({"name": art["name"], "kind": art["kind"],
                             "artifact_id": art["artifact_id"]})
         return sorted(out, key=lambda a: (a["kind"], a["name"]))
+
+    def tags_for(self, name) -> list:
+        rec = self.by_name(f"tags:{name}")
+        return rec["content"]["tags"] if rec else []
 
     def all_artifacts(self) -> list:
         """Every published artifact, one entry per (name, artifact_id)

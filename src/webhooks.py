@@ -34,6 +34,36 @@ class WebhookRegistry:
         self.save()
         return entry
 
+    def replay_dead_letters(self) -> dict:
+        """M55: re-deliver every dead letter against the CURRENT
+        subscribers; successes clear, failures stay."""
+        import time as _time
+        letters = getattr(self, "dead_letters", [])
+        delivered, still_dead = 0, []
+        for letter in letters:
+            ok = False
+            for sub in self.subscribers:
+                types = sub.get("event_types", ["*"])
+                if "*" in types or letter["event_type"] in types:
+                    try:
+                        req = Request(sub["url"],
+                                      data=json.dumps(
+                                          letter["payload"]).encode(),
+                                      headers={"Content-Type":
+                                               "application/json"})
+                        urlopen(req, timeout=10)
+                        ok = True
+                        break
+                    except Exception:  # noqa: BLE001
+                        continue
+            if ok:
+                delivered += 1
+            else:
+                still_dead.append(letter)
+        self.dead_letters = still_dead
+        self.save()
+        return {"delivered": delivered, "still_dead": len(still_dead)}
+
     def notify(self, event_type, payload, max_retries=3,
                backoff_s=0.1):
         """M47: transient failures retry with exponential backoff;

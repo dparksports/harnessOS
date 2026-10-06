@@ -53,8 +53,13 @@ def validate_manifest(m) -> None:
             raise ValueError(f"duplicate step name: {step_name!r}")
         names.add(step_name)
         kind = step.get("kind")
-        if kind not in ("intents", "skill"):
+        if kind not in ("intents", "skill", "workflow"):
             raise ValueError(f"unknown step kind: {kind!r}")
+        if kind == "workflow":
+            if not isinstance(step.get("workflow"), str) or \
+                    not step["workflow"]:
+                raise ValueError("workflow step requires 'workflow' name")
+            continue
         if readonly:
             if kind == "skill":
                 raise ValueError("readonly manifest cannot include skill "

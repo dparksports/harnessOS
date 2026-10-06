@@ -107,6 +107,8 @@ def render_story(records, run_id):
             else:
                 lines.append(f"Its finding did not check out "
                              f"({verdict}) — quarantined")
+        elif rtype == "run.annotated":
+            lines.append(f"An operator noted: \"{p.get('note', '')}\"")
         elif rtype == "run.finished":
             answer = p.get("answer", "")
             lines.append(f"Reported back: \"{answer}\"")

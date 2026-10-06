@@ -856,6 +856,42 @@ def cmd_audit_export(args):
         return {"written": args.out, "records": len(bundle["records"]),
                 "chain_verified": bundle["chain_verified"]}
     return bundle
+def cmd_runs(args):
+    rows = _completed(args, last=None)
+    if args.status:
+        rows = [r for r in rows if r["outcome"] == args.status]
+    if args.owner:
+        rows = [r for r in rows if args.owner in r["run_id"]]
+    return {"runs": rows[-args.last:] if args.last else rows}
+
+
+def cmd_evals(args):
+    mgr = _manager(args)
+    reports, facts = [], []
+    for art in mgr.registry.all("eval_report"):
+        if art["name"].startswith(f"{args.model}."):
+            reports.append({"name": art["name"],
+                            "passed": art["content"].get("passed")})
+    for art in mgr.registry.all("fact"):
+        c = art["content"]
+        if c.get("claim_kind") == "model-gate" and \
+                c.get("model_name") == args.model:
+            facts.append({"suite": c.get("suite_name"),
+                          "passed": c.get("passed")})
+    return {"model": args.model, "reports": reports, "gate_facts": facts}
+
+
+def cmd_tag(args):
+    return _manager(args).registry.tag(args.name, args.tags)
+
+
+def cmd_annotate(args):
+    mgr = _manager(args)
+    mgr.sysj.open()
+    from protocol import RUN_ANNOTATED
+    rec = mgr.sysj.append(RUN_ANNOTATED, {
+        "run_id": args.run, "note": " ".join(args.text)})
+    return {"run": args.run, "note": rec["payload"]["note"]}
 
 
 def build_parser():
@@ -1066,6 +1102,23 @@ def build_parser():
     sp.add_argument("run")
     sp.add_argument("--out", help="write the bundle to a file")
     sp.set_defaults(fn=cmd_audit_export)
+
+    sp = sub.add_parser("runs")
+    sp.add_argument("--status")
+    sp.add_argument("--owner")
+    sp.add_argument("--last", type=int, default=20)
+    sp.set_defaults(fn=cmd_runs)
+    sp = sub.add_parser("evals")
+    sp.add_argument("model")
+    sp.set_defaults(fn=cmd_evals)
+    sp = sub.add_parser("tag")
+    sp.add_argument("name")
+    sp.add_argument("tags", nargs="+")
+    sp.set_defaults(fn=cmd_tag)
+    sp = sub.add_parser("annotate")
+    sp.add_argument("run")
+    sp.add_argument("text", nargs="+")
+    sp.set_defaults(fn=cmd_annotate)
 
     return p
 

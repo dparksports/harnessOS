@@ -80,6 +80,12 @@ DISPATCH_RECEIVED = "dispatch.received"
 
 # Network record types (M33): the listening OS
 API_REJECTED = "api.rejected"
+RUN_IDEMPOTENT = "run.idempotent"
+RUN_ANNOTATED = "run.annotated"
+SCHEDULE_PAUSED = "schedule.paused"
+SCHEDULE_RESUMED = "schedule.resumed"
+BUDGET_WARN = "budget.warn"
+MODEL_RETIRED = "model.retired"
 
 # Engine record types (M39): conditional plans
 WORKFLOW_PLAN = "workflow.plan"
@@ -99,6 +105,8 @@ RECORD_TYPES = frozenset({
     SCHEDULE_CREATED, SCHEDULE_FIRED, SCHEDULE_DELETED,
     TRIGGER_CREATED, TRIGGER_FIRED, TRIGGER_CURSOR, RUN_PARKED,
     DISPATCH_SENT, DISPATCH_RECEIVED, API_REJECTED, WORKFLOW_PLAN,
+    RUN_IDEMPOTENT, RUN_ANNOTATED, SCHEDULE_PAUSED,
+    SCHEDULE_RESUMED, BUDGET_WARN, MODEL_RETIRED,
 })
 
 

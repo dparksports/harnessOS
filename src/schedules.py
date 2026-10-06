@@ -16,7 +16,8 @@ import os
 from datetime import datetime, timedelta, timezone
 
 from ledger import Ledger
-from protocol import SCHEDULE_CREATED, SCHEDULE_DELETED, SCHEDULE_FIRED
+from protocol import (SCHEDULE_CREATED, SCHEDULE_DELETED, SCHEDULE_FIRED,
+                      SCHEDULE_PAUSED, SCHEDULE_RESUMED)
 
 _MINUTE_SCAN_LIMIT = 366 * 24 * 60  # one year of minutes, bounded
 
@@ -138,6 +139,23 @@ class ScheduleRunner:
     def delete(self, schedule_id) -> None:
         self.journal.append(SCHEDULE_DELETED, {"schedule_id": schedule_id})
 
+    def pause(self, schedule_id) -> None:
+        """M58: keep the definition and history; stop firing."""
+        self.journal.append(SCHEDULE_PAUSED, {"schedule_id": schedule_id})
+
+    def resume(self, schedule_id) -> None:
+        self.journal.append(SCHEDULE_RESUMED,
+                            {"schedule_id": schedule_id})
+
+    def _paused(self) -> set:
+        paused = set()
+        for rec in self._records():
+            if rec["type"] == SCHEDULE_PAUSED:
+                paused.add(rec["payload"]["schedule_id"])
+            elif rec["type"] == SCHEDULE_RESUMED:
+                paused.discard(rec["payload"]["schedule_id"])
+        return paused
+
     def list(self):
         """Active schedules: created minus deleted (last write wins)."""
         active = {}
@@ -159,7 +177,10 @@ class ScheduleRunner:
         """[(schedule, slot_ms)] due for firing: each active schedule's
         next matching minute after its last fired slot, if <= now."""
         out = []
+        paused = self._paused()
         for sid, sched in self.list().items():
+            if sid in paused:
+                continue
             fired = {s for s in self._fired_slots(sid) if s is not None}
             anchor = max(fired) if fired else None
             slot = next_fire(sched["expr"], anchor if anchor is not None

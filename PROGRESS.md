@@ -1205,3 +1205,31 @@ one round ahead of implementation.
 - **M53-2**: 483 tests green; all 44 demos PASS; release
   **v2026.10.5.14** tagged — the long-term support mark. The loop
   rests here, cursor at M54, mandate intact.
+
+## Rounds M54–M65 close-out — the twelve-version batch (v2026.10.5.15 → v2026.10.5.26)
+
+- **M54 (v2026.10.5.15)**: idempotency keys — a retried submit with the
+  same key returns the original run; double-submits journal
+  `run.idempotent` with deduped evidence.
+- **M55 (v2026.10.5.16)**: dead-letter replay — re-delivery against
+  current subscribers, successes cleared, failures kept.
+- **M56 (v2026.10.5.17)**: artifact tags — `harness tag <name> t1 t2`,
+  journaled, searchable.
+- **M57 (v2026.10.5.18)**: run annotations — `harness annotate <run>`,
+  journaled, rendered in the story.
+- **M58 (v2026.10.5.19)**: schedule pause/resume — paused schedules keep
+  history and skip firing.
+- **M59 (v2026.10.5.20)**: wall-clock run timeout — between turns the
+  agent checks elapsed time and finishes with a timeout verdict.
+- **M60 (v2026.10.5.21)**: budget alerts — crossing 80% of a ceiling
+  journals `budget.warn` once per budget.
+- **M61 (v2026.10.5.22)**: workflow composition — kind=workflow steps
+  inline nested manifests (depth ≤ 4) with prefixed ids.
+- **M62 (v2026.10.5.23)**: run listing filters — `harness runs --status
+  --owner --last`.
+- **M63 (v2026.10.5.24)**: eval history — `harness evals <model>`.
+- **M64 (v2026.10.5.25)**: model retirement — retired names denied for
+  inference even when verified; retirement outranks the gate.
+- **M65 (v2026.10.5.26)**: docs sweep; this close-out.
+- **Acceptance:** 499 tests green; all demos PASS; twelve releases
+  v2026.10.5.15 → v2026.10.5.26.

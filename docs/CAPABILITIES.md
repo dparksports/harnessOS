@@ -393,3 +393,17 @@ lives, and how to see it working. The grand integration
 |---|---|---|
 | Support matrix | `docs/SUPPORT.md` | platforms, Python, promises |
 | Final selfcheck on a fresh install | `test_m53_lts.py` | v2026.10.5.14 = LTS |
+
+## The twelve-version batch (M54–M65)
+
+| Capability | Module | Notes |
+|---|---|---|
+| Idempotency keys | `scheduler.py` | retried submits dedupe |
+| Dead-letter replay | `webhooks.py` | re-deliver, clear on success |
+| Artifact tags + run annotations | `registry.py`, `harness_cli.py` | journaled |
+| Schedule pause/resume | `schedules.py` | history kept |
+| Wall-clock run timeout | `agent.py` | between-turn check |
+| Budget alerts at 80% | `scheduler.py` | `budget.warn` once per budget |
+| Nested workflows (depth ≤ 4) | `scheduler.py` | inlined with prefixed ids |
+| Run listing filters, eval history | `harness_cli.py` | |
+| Model retirement | `monitor.py` | retirement outranks the gate |

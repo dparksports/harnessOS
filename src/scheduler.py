@@ -19,6 +19,7 @@ from model import CannedModel
 from protocol import (QUOTA_EXCEEDED, SCHED_PREEMPTED, RUN_FORKED,
     RUN_FINISHED, RUN_REPLAYED, RUN_RESUMED, RUN_STARTED,
     SCHED_COMPLETED, SCHED_DEQUEUED, SCHED_ENQUEUED, WORKFLOW_PLAN,
+    RUN_IDEMPOTENT, RUN_ANNOTATED, BUDGET_WARN, MODEL_RETIRED,
     TRAIN_CHECKPOINT, TRAIN_EPOCH, TRAIN_FINISHED, TRAIN_STARTED,
 )
 from registry import Registry
@@ -75,10 +76,26 @@ def _expand_step(step, params):
     return intents
 
 
-def _build_steps(manifest, params):
+def _build_steps(manifest, params, registry=None, depth=0):
     steps = []
     for step in manifest.get("steps", []):
         if not _step_included(step, params):
+            continue
+        if step.get("kind") == "workflow":
+            # M61: nested workflow — inline the child manifest's steps
+            if registry is None or depth > 4:
+                raise ValueError(
+                    f"nested workflow {step['workflow']!r} cannot resolve "
+                    f"(no registry or nesting too deep)")
+            child_art = registry.by_name(step["workflow"])
+            if child_art is None or child_art["kind"] != "workflow":
+                raise ValueError(f"unknown nested workflow "
+                                 f"{step['workflow']!r}")
+            for cs in _build_steps(child_art["content"], params,
+                                   registry=registry, depth=depth + 1):
+                cs = dict(cs)
+                cs["_id"] = f"wf-{step['name']}.{cs.get('_id', '')}"
+                steps.append(cs)
             continue
         if step.get("kind") == "skill":
             steps.append({"kind": "intent",
@@ -95,6 +112,16 @@ def _build_steps(manifest, params):
     steps.append({"kind": "final",
                   "answer": f"workflow {manifest['name']} complete"})
     return steps
+
+
+def _build_steps_nested(parent, step, params):
+    """M61: a nested workflow step inlines the child manifest's resolved
+    steps with prefixed ids, so one trace covers the composition."""
+    from registry import Registry
+    # NOTE: the caller's registry is needed; nested composition resolves
+    # at run_workflow time instead (see run_workflow) — this path only
+    # triggers for direct _build_steps callers.
+    raise ValueError("nested workflows resolve via run_workflow")
 
 
 def _plan(manifest, params):
@@ -172,8 +199,11 @@ def drain_order(pending):
 class RunSpec:
     def __init__(self, goal, capabilities, model=None, steps=None, run_id=None,
                  clock=None, max_turns=20, max_total_tokens=None,
-                 job_kind="agent", priority=5, owner=None):
+                 job_kind="agent", priority=5, owner=None,
+                 idempotency_key=None):
         self.owner = owner
+        self.idempotency_key = idempotency_key
+        self.wall_clock_s = None  # M59: wall-clock ceiling, set per run
         if job_kind == "agent" and model is None and steps is None:
             raise ValueError("RunSpec needs a model or canned steps")
         self.goal = goal
@@ -274,6 +304,20 @@ class RunManager:
         with self._lock:
             self._ensure_open()
             self.sysj.reload()  # seq/prev come from the file, not memory
+            # M54: idempotency — a retried submit with the same key
+            # returns the original run instead of creating a twin
+            key = getattr(spec, "idempotency_key", None)
+            if key:
+                prior = next((r for r in self.sysj.records
+                              if r["type"] == RUN_IDEMPOTENT
+                              and r["payload"].get("key") == key
+                              and not r["payload"].get("deduped")), None)
+                if prior is not None:
+                    self.sysj.append(RUN_IDEMPOTENT, {
+                        "key": key, "run_id": prior["payload"]["run_id"],
+                        "deduped": True})
+                    spec.run_id = prior["payload"]["run_id"]
+                    return spec.run_id
             self._budget_check(spec)
             if self.project_quota_tokens is not None:
                 used = sum(
@@ -297,6 +341,9 @@ class RunManager:
             if spec.parent_run_id:
                 payload["parent_run_id"] = spec.parent_run_id
             self.sysj.append(SCHED_ENQUEUED, payload)
+            if getattr(spec, "idempotency_key", None):
+                self.sysj.append(RUN_IDEMPOTENT, {
+                    "key": spec.idempotency_key, "run_id": spec.run_id})
             self._queue.append(spec)
             return spec.run_id
 
@@ -464,6 +511,20 @@ class RunManager:
         spend = project_spend(self.runs_dir)
         ok, reason = check_budget(spend["total"],
                                   dict(art["content"], name=budget_name))
+        # M60: the 80% line — journal a warning once per budget
+        total = spend["total"]
+        used = total["tokens"]["in"] + total["tokens"]["out"]
+        ceiling = art["content"].get("tokens")
+        if ceiling:
+            ratio = used / ceiling
+            warned = any(r["type"] == BUDGET_WARN
+                         and r["payload"].get("budget") == budget_name
+                         for r in self.sysj.records)
+            if 0.8 <= ratio < 1.0 and not warned:
+                self.sysj.append(BUDGET_WARN, {
+                    "budget": budget_name, "used": used,
+                    "ceiling": ceiling,
+                    "ratio": round(ratio, 4)})
         if not ok:
             from protocol import QUOTA_EXCEEDED
             reason = f"run {spec.run_id!r} denied: {reason}"
@@ -471,6 +532,13 @@ class RunManager:
                 "run_id": spec.run_id, "budget": budget_name,
                 "reason": reason})
             raise ValueError(reason)
+
+    def _retired_models(self) -> set:
+        retired = set()
+        for rec in self.sysj.records:
+            if rec["type"] == MODEL_RETIRED:
+                retired.add(rec["payload"].get("model_name"))
+        return retired
 
     def _inject_policy(self, capabilities: dict) -> dict:
         """M25-1: resolve a run's `policy_pack` name into the pack's rules
@@ -480,6 +548,7 @@ class RunManager:
         if not pack_name:
             return capabilities
         caps = dict(capabilities)
+        caps["_retired_models"] = self._retired_models()
         art = self.registry.by_name(pack_name)
         if art is None or art["kind"] != "policy":
             caps["policy_note"] = (f"policy pack {pack_name!r} unknown "
@@ -608,16 +677,21 @@ class RunManager:
                 caps[key] = bool(val and caller_capabilities.get(key))
             else:
                 caps[key] = val
+        # M61: nested workflows — a step of kind "workflow" inlines the
+        # child manifest's resolved steps (recursively), with prefixed ids
         plan = _plan(manifest, params)
         if plan is not None:
             self.sysj.open()  # lazily-opened journal (M24 lesson)
             self.sysj.append(WORKFLOW_PLAN, {
                 "run_id": run_id, "manifest": manifest["name"],
                 "plan": plan})
+        steps = [] if replay_source else _build_steps(manifest, params,
+                                                      registry=self.registry)
+# nested resolution marker
         spec = RunSpec(goal=f"workflow {manifest['name']}",
                        capabilities=caps,
                        steps=[] if replay_source
-                       else _build_steps(manifest, params),
+                       else steps,
                        run_id=run_id,
                        job_kind="workflow_replay" if replay_source
                        else "workflow")
@@ -718,7 +792,8 @@ class RunManager:
                 max_total_tokens=spec.max_total_tokens,
                 read_roots=spec.capabilities.get("allow_read_paths") or [],
                 run_manager=self,
-                trace_id=getattr(spec, "trace_id", None))
+                trace_id=getattr(spec, "trace_id", None),
+                wall_clock_s=getattr(spec, "wall_clock_s", None))
             try:
                 finished = agent.run()
                 if isinstance(finished, dict) and finished.get("__waiting__"):

@@ -27,8 +27,12 @@ from protocol import (
 class Agent:
     def __init__(self, journal_path, run_id, goal, capabilities, model,
                  workspace, clock=None, max_turns=20, max_total_tokens=None,
-                 read_roots=None, run_manager=None, trace_id=None):
+                 read_roots=None, run_manager=None, trace_id=None,
+                 wall_clock_s=None):
+        import time as _time
         self.run_id = run_id
+        self._wall_started = _time.time() if wall_clock_s else None
+        self.wall_clock_s = wall_clock_s
         # M34-0: the causal root — a spawned/dispatched run inherits its
         # parent's trace; a root run traces to itself
         self.trace_id = trace_id or run_id
@@ -139,6 +143,12 @@ class Agent:
             index = state["model_turns"]
             cumulative = state["cumulative_tokens"]
             while True:
+                if self.wall_clock_s and \
+                        __import__("time").time() - self._wall_started \
+                        > self.wall_clock_s:
+                    return self.journal.append(RUN_FINISHED, {
+                        "run_id": self.run_id,
+                        "answer": "wall clock timeout"})
                 if self.run_manager is not None:
                     # Refresh the registry-derived capability view each turn
                     # (models created by this run become usable — M3-3).
