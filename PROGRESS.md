@@ -1152,3 +1152,13 @@ one round ahead of implementation.
   land in a persisted dead-letter list, queryable. Flaky-fixture tests
   prove recovery on attempt 3 and dead-lettering on exhaust.
 - Release **v2026.10.5.8** tagged.
+
+## Milestone 48 close-out — the dry run (v2026.10.5.9)
+
+- **M48**: `dry_run_report(goal, caps, steps)` — every intent decided
+  against the declared capabilities before anything exists; `harness
+  run submit --dry-run` returns the verdicts plus a token estimate.
+  Nothing executes, nothing journals; the note is explicit.
+- Tests prove a denial visible in the report with no files created,
+  and that a dry run followed by the real run both work.
+- Release **v2026.10.5.9** tagged.

@@ -121,7 +121,7 @@ def dry_run_report(goal, capabilities, steps, max_turns=20,
     declared capabilities; estimates only — nothing executes, nothing
     journals."""
     from monitor import decide
-    from context import estimate_tokens
+    from model import estimate_tokens
     steps = list(steps or [])
     verdicts = []
     would_finish = False
@@ -143,7 +143,7 @@ def dry_run_report(goal, capabilities, steps, max_turns=20,
     return {"goal": goal, "steps": len(steps), "verdicts": verdicts,
             "would_finish": would_finish,
             "estimated_tokens": tokens,
-            "note": "dry run — nothing executed, nothing journaled"}
+            "note": "dry run — an estimate of what would happen; nothing executed, nothing journaled"}
 
 
 def drain_order(pending):

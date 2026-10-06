@@ -352,3 +352,10 @@ lives, and how to see it working. The grand integration
 |---|---|---|
 | Bounded retries with exponential backoff | `webhooks.py` | transient only |
 | Dead-letter list, persisted and queryable | `webhooks.py` | never silently lost |
+
+## The dry run (M48)
+
+| Capability | Module | Notes |
+|---|---|---|
+| Plan-time decisions without execution | `scheduler.py` | `dry_run_report` |
+| `harness run submit --dry-run` | `harness_cli.py` | estimates only |
