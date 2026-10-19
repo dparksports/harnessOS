@@ -1178,3 +1178,61 @@ one round ahead of implementation.
   inclusion-proof logic as tools/verify_attestation.py.
 - `harness audit-export <run> [--out file]`; unknown runs exit 1.
 - 475+ tests green; release **v2026.10.5.11** tagged.
+
+## Milestone 51 close-out — the edge profile (v2026.10.5.12)
+
+The OS meets the edge: flash-honest durability, at-most-once physical
+effects, governed degradation, typed devices, an egress boundary, and
+self-update as an effect. SPEC v3 (additive); ADR-0009 records the
+hosted-first/native-where-physics-demands strategy.
+
+- **M51-0**: ledger portability — `fcntl` optional (single-writer
+  contract without it), failed `open()` leaks no descriptor, and journal
+  fds open `O_BINARY` on win32. **Three kernel finds on the way** (the
+  suite ran on a non-POSIX host for the first time): (1) a failed
+  `Ledger.open()` leaked the fd; (2) without `O_BINARY` the win32 CRT
+  silently translates `\n`→`\r\n` on `os.write`, so byte offsets diverge
+  and chains break; (3) a power cut inside a multi-byte UTF-8 codepoint
+  raised `UnicodeDecodeError` instead of repairing the torn tail —
+  byte-granularity trials found it, now repairs to the last full line.
+- **M51-1**: group commit — `durability="window"`, `window_ms=W`;
+  `append(sync=True)` and `flush()` are the boundaries; `durable_seq` is
+  the resume cursor. Measured on the dev host: 2100–3100 µs/append
+  (fsync) vs 28–50 µs (window) — ~75×; decide 0.7 µs; ≈316 B/record
+  (`src/os_tax.py`).
+- **M51-2**: fencing — `effect.commit` (sync) BEFORE execution for
+  non-idempotent kinds (`device.command`, `update.apply`);
+  committed-without-receipt resumes to `effect.superseded`, never a
+  re-execution. `fencing.modelcheck` drives the SHIPPED resume rule over
+  every crash interleaving (depths 1–3): zero violations. `powercut.py`
+  cuts at every byte offset: all repaired, no double receipt.
+- **M51-3**: grant attenuation by budget, never wall time
+  (`attenuate.py`) — `_usage` is journal-derived, injected, private; a
+  child's grant must fit the parent's remaining budget.
+- **M51-4**: the degradation ladder (`modes.py`) — normal → partitioned →
+  brownout → recovery; suspended intents per mode (monotone, tested);
+  transitions journaled as `node.mode`; upward climbs one rung unless
+  boot.
+- **M51-5**: typed devices (`devices.py`) — schema-validated command
+  envelopes; irreversible commands denied and routed to the human via
+  ask_on; sensors are claims: plausibility (bounds ride with the claim) +
+  cross-sensor (partner read from the bus) verify or reject.
+- **M51-6**: egress (`egress.py`) — `allow_domains` compiled to a
+  default-deny ACL artifact + proxy config; the effector enforces the
+  compiled ACL so a fetch to an ungranted host never opens a socket.
+- **M51-7**: self-update (`selfupdate.py`) — `update.apply` gated,
+  fenced, A/B slot flip with verbatim rollback.
+- **M51-8**: `RunManager.run_all` releases the system journal and
+  registry on drain (win32 cannot delete open files; both reopen
+  lazily). Fixed a win32 filename bug in federation gossip (`:` in
+  sha256 ids becomes an NTFS alternate data stream).
+- **M51-9**: `demo/edge_demo.py` (five beats, PASS, host-agnostic — no
+  signals, no POSIX-only syscalls); `docs/EDGE-EVALUATION.md` (scored
+  rubric + per-class SLO matrix); `ADR-0009`.
+- **Kernel fix (regression, caught by the suite)**: the fenced-execute
+  refactor briefly left `effect_payload` unbound on the skill.run and
+  negotiate paths — `test_m4_learning` caught it before close-out.
+- **Acceptance:** 504+ tests; 29 new M51 tests green on **win32** (the
+  first non-POSIX acceptance run ever) and the suite unchanged for POSIX.
+  Residual win32-only failures are teardown file-locking and the absent
+  `requests` dep — documented in EDGE-EVALUATION §9.

@@ -11,13 +11,16 @@ journaled durably. The result: every side effect is attributable to a capability
 grant, every refusal is on the record, and any run can be killed and resumed
 exactly where it left off.
 
-**Status: v2026.10.5 (Milestone 39)** — 40 milestones designed, 39
+**Status: v2026.10.5.12 (Milestone 51)** — 52 milestones designed, 51
 implemented and published on the calendar line: kernel, platform,
 federation, learning, social OS, grand integration, debt retirement,
 living models, the always-on OS, the operator console, governance,
 certification, readability, the fleet, shipping, authoring, the
 listening edge, the observatory, attestation, recovery, the economy,
-and the conditional engine. Python 3.9; stdlib-only kernel.
+the conditional engine, and the edge profile (fencing, group commit,
+attenuation, the degradation ladder, typed devices, egress, self-update).
+Python 3.9; stdlib-only kernel; the suite and demo run on POSIX and
+win32.
 
 ## Quickstart (the operator console)
 
@@ -315,6 +318,34 @@ The OS is boring to operate: it survives crashes, upgrades, and time.
 9. Prefix discipline, memoization, tiering make it fast (M7).
 10. Compaction, chaos tests, backups, migrations, and the doctor make it
     boring to operate (M8).
+
+## Milestone 51 — the edge profile
+
+The OS meets the edge, as protocol (SPEC v3, additive; ADR-0009):
+
+- **Fencing**: non-idempotent effects (actuators, self-updates) commit a
+  durable `effect.commit` BEFORE execution; a resume that finds a commit
+  without a receipt SUPERSEDES — the pyro bolt fires once or never, never
+  twice. Exhaustively model-checked (`fencing.modelcheck`), then cut at
+  every byte offset (`powercut.py`) — all repaired, no double-fire.
+- **Group commit**: `durability="window"` batches fsyncs behind a
+  durability window W; `sync=True`/`flush()` are the boundaries. Measured:
+  ~75× cheaper appends than fsync-per-record on the dev host.
+- **Attenuation, not expiry**: delegated grants bounded by journal-derived
+  effects/tokens — a partitioned node has no trusted clock; it always has
+  its ledger.
+- **The degradation ladder**: normal → partitioned → brownout → recovery;
+  each mode suspends intent kinds by name, every transition journaled.
+- **Typed devices**: schema-validated command envelopes, reversibility
+  declared, irreversible commands denied and routed to the human;
+  sensor readings are claims (plausibility + cross-sensor verification).
+- **Egress**: `allow_domains` compiled to a default-deny ACL enforced at
+  the socket boundary — reachability matches the grant.
+- **Self-update as an effect**: gated, fenced, A/B slot with verbatim
+  rollback.
+- **Portability**: the kernel runs on win32 for the first time (three
+  kernel finds fixed on the way); `python demo/edge_demo.py` is
+  host-agnostic evidence.
 
 ## Roadmap
 

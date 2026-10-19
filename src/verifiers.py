@@ -149,13 +149,73 @@ def _llm_judge_fixture(fixture_path: str) -> dict:
 
 VERIFIERS["llm_judge"] = llm_judge
 
+
+def plausibility(claim, content, reobserve=None, trusted=None) -> dict:
+    """SPEC v3, sensors: a reading must be numeric and inside the bounds
+    the DEVICE declaration carries (they ride with the claim content, so
+    verification is self-contained — a sensor cannot widen its own
+    envelope by sending a friendlier number)."""
+    try:
+        data = json.loads(str(content))
+    except (ValueError, TypeError):
+        return {"verdict": "rejected", "details": "unparseable reading"}
+    value = data.get("value")
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return {"verdict": "rejected", "details": "non-numeric reading"}
+    bounds = data.get("bounds")
+    if isinstance(bounds, (list, tuple)) and len(bounds) == 2:
+        lo, hi = bounds
+        if (lo is not None and value < lo) or (hi is not None and value > hi):
+            return {"verdict": "rejected",
+                    "details": f"value {value} outside plausibility "
+                               f"bounds [{lo}, {hi}]"}
+    return {"verdict": "pass", "details": "within declared bounds"}
+
+
+def cross_sensor(claim, content, reobserve=None, trusted=None) -> dict:
+    """SPEC v3, sensors: the declared partner device is read directly
+    from the bus (re-observation) — never from the claim — and the two
+    must agree within the declared tolerance. No partner or no reading
+    available: quarantined (fail-closed), not verified."""
+    if reobserve is None:
+        return {"verdict": "quarantined",
+                "details": "no bus re-observation available"}
+    fresh = reobserve(claim["source_ref"])
+    if fresh is None:
+        return {"verdict": "quarantined",
+                "details": "partner reading unavailable"}
+    try:
+        paired = json.loads(fresh)
+        mine = json.loads(str(content))
+    except (ValueError, TypeError):
+        return {"verdict": "rejected", "details": "unparseable comparison"}
+    tolerance = mine.get("tolerance")
+    if tolerance is None:
+        tolerance = paired.get("tolerance")
+    if tolerance is None:
+        return {"verdict": "quarantined",
+                "details": "no declared tolerance for cross-check"}
+    delta = abs(float(mine.get("value")) - float(paired.get("value")))
+    if delta > float(tolerance):
+        return {"verdict": "rejected",
+                "details": f"sensors disagree by {delta:.3f} "
+                           f"(tolerance {tolerance})"}
+    return {"verdict": "verified",
+            "details": f"partner agrees within {tolerance}"}
+
+
+VERIFIERS["plausibility"] = plausibility
+VERIFIERS["cross_sensor"] = cross_sensor
+
 CHAINS = {
     "web": ["schema_check", "size_sanity", "spot_reexec"],
     "file-external": ["schema_check", "size_sanity"],
+    "sensor": ["schema_check", "plausibility", "cross_sensor"],
 }
 TRUSTED_CHAINS = {
     "web": ["registered_source", "schema_check"],
     "file-external": ["registered_source", "schema_check"],
+    "sensor": ["registered_source", "plausibility"],
 }
 
 

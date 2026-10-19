@@ -1,20 +1,47 @@
 """Append-only hash-chained journal. Frozen contract: SPEC.md.
 
-An append that returns is durable (fsync before return). open() tolerates a torn
-trailing line (crash mid-write) by truncating to the last good offset, then
-verifies the chain — an invalid journal is never appended to.
+Durability (SPEC v1): an append that returns is durable (fsync before
+return). Durability (SPEC v3, edge profile): a ledger opened with
+durability="window" batches fsyncs — records are durable within window_ms,
+and any append(sync=True) flushes everything before it returns. The
+unsynced tail of a window ledger is expected to be lost on power cut; the
+torn-tail repair on open is the normal path, not an anomaly.
+
+open() tolerates a torn trailing line (crash mid-write) by truncating to the
+last good offset, then verifies the chain — an invalid journal is never
+appended to.
+
+Portability (SPEC v3): the cross-process advisory lock is fcntl where it
+exists. On hosts without fcntl (win32) the no-op lock is only sound under
+the edge profile's single-writer contract — one process owns one journal;
+the in-process threading.Lock still serializes threads.
 """
 
-import fcntl
 import hashlib
 import json
 import os
 import threading
+import time
 from datetime import datetime, timezone
 
 from protocol import (GENESIS_PREV, JOURNAL_SNAPSHOT, PROTOCOL_VERSION,
                       redact,
                       record_hash, validate_record)
+
+try:
+    import fcntl
+
+    def _lock_fd(fd) -> None:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+
+    def _unlock_fd(fd) -> None:
+        fcntl.flock(fd, fcntl.LOCK_UN)
+except ImportError:  # win32 and other non-POSIX hosts — see module docstring
+    def _lock_fd(fd) -> None:
+        pass
+
+    def _unlock_fd(fd) -> None:
+        pass
 
 
 class ChainError(Exception):
@@ -52,12 +79,19 @@ def wall_clock() -> str:
 
 
 class Ledger:
-    def __init__(self, path: str, clock=None):
+    def __init__(self, path: str, clock=None, durability: str = "fsync",
+                 window_ms: float = 50.0):
         self.path = path
         self.clock = clock or wall_clock
         self.fd = None
         self.records = []
         self._known_size = 0
+        if durability not in ("fsync", "window"):
+            raise ValueError(f"unknown durability mode: {durability!r}")
+        self._durability = durability
+        self._window_ms = float(window_ms)
+        self._unsynced = 0     # appends written but not yet fsynced
+        self._last_sync = time.monotonic()
         # Internal serialization: open/reload/append race each other when
         # several threads share one Ledger (lazy open from readers while a
         # writer appends). Without this, a concurrent _load duplicates or
@@ -75,9 +109,23 @@ class Ledger:
             # processes) share one journal file — every write must
             # atomically land at EOF, never at a stale fd offset (which
             # would overwrite sibling records).
-            self.fd = os.open(self.path,
-                              os.O_RDWR | os.O_CREAT | os.O_APPEND, 0o644)
-            self._load()
+            # O_BINARY (win32) is load-bearing too: without it the CRT
+            # translates \n -> \r\n on write and \r\n -> \n on read, so
+            # byte offsets in _load diverge from the file and the chain
+            # breaks. Found by running the suite on win32 (M51) — the
+            # fcntl import had always crashed before this path could run.
+            flags = os.O_RDWR | os.O_CREAT | os.O_APPEND
+            if hasattr(os, "O_BINARY"):
+                flags |= os.O_BINARY
+            self.fd = os.open(self.path, flags, 0o644)
+            try:
+                self._load()
+            except BaseException:
+                # a failed open leaks no descriptor — on win32 a leaked
+                # fd blocks file deletion; everywhere it holds a lock
+                os.close(self.fd)
+                self.fd = None
+                raise
         return self
 
     def reload(self) -> "Ledger":
@@ -92,17 +140,39 @@ class Ledger:
     def close(self) -> None:
         with self._lock:
             if self.fd is not None:
+                if self._unsynced:
+                    os.fsync(self.fd)
+                    self._unsynced = 0
                 os.close(self.fd)
                 self.fd = None
                 # records stay readable after close: the scheduler inspects
                 # a run's journal after the agent closes it
+
+    def flush(self) -> int:
+        """Make every appended record durable. Returns the durable seq + 1.
+        Under durability="fsync" this is a no-op (already durable); under
+        "window" it is the explicit boundary an operator or a fencing
+        commit calls before trusting the journal."""
+        with self._lock:
+            if self.fd is not None and self._unsynced:
+                os.fsync(self.fd)
+                self._unsynced = 0
+                self._last_sync = time.monotonic()
+            return len(self.records)
 
     @property
     def cursor(self) -> int:
         """Resume cursor: number of durable records."""
         return len(self.records)
 
-    def append(self, type: str, payload: dict) -> dict:
+    @property
+    def durable_seq(self) -> int:
+        """Number of records guaranteed durable (the edge-profile resume
+        cursor: anything past this may be lost to a power cut)."""
+        with self._lock:
+            return len(self.records) - self._unsynced
+
+    def append(self, type: str, payload: dict, sync: bool = False) -> dict:
         with self._lock:
             if self.fd is None:
                 raise ValueError("ledger is not open")
@@ -113,7 +183,7 @@ class Ledger:
             # serializes appends across processes; the size check makes a
             # stale in-memory view impossible — if anyone else extended
             # the file, seq/prev are re-derived from disk first.
-            fcntl.flock(self.fd, fcntl.LOCK_EX)
+            _lock_fd(self.fd)
             try:
                 size = os.fstat(self.fd).st_size
                 if size != self._known_size:
@@ -131,12 +201,27 @@ class Ledger:
                 line = json.dumps(record, sort_keys=True,
                                   separators=(",", ":"),
                                   ensure_ascii=False) + "\n"
-                os.write(self.fd, line.encode("utf-8"))
-                os.fsync(self.fd)
+                # write-all: a short write must never silently truncate a
+                # record — the torn-tail repair assumes whole missing lines
+                data = memoryview(line.encode("utf-8"))
+                while data:
+                    written = os.write(self.fd, data)
+                    data = data[written:]
                 self.records.append(record)
                 self._known_size = os.fstat(self.fd).st_size
+                self._unsynced += 1
+                # Durability policy: fsync mode keeps the v1 invariant
+                # (every append durable on return); window mode batches —
+                # sync=True (a fencing commit) or an expired window
+                # flushes everything pending, including earlier appends.
+                if sync or self._durability == "fsync" or (
+                        self._durability == "window" and
+                        time.monotonic() - self._last_sync >= self._window_ms):
+                    os.fsync(self.fd)
+                    self._unsynced = 0
+                    self._last_sync = time.monotonic()
             finally:
-                fcntl.flock(self.fd, fcntl.LOCK_UN)
+                _unlock_fd(self.fd)
         return record
 
     def _load(self) -> None:
@@ -146,11 +231,26 @@ class Ledger:
         self.records = []
         size = os.fstat(self.fd).st_size
         self._known_size = size
+        self._unsynced = 0
+        self._last_sync = time.monotonic()
         if size == 0:
             return
         os.lseek(self.fd, 0, os.SEEK_SET)  # reads always start at byte 0
         data = os.read(self.fd, size)
-        text = data.decode("utf-8")
+        try:
+            text = data.decode("utf-8")
+        except UnicodeDecodeError:
+            # torn mid-codepoint: journals are ensure_ascii=false, so a
+            # cut inside a multi-byte character is a NORMAL torn tail
+            # (found by the M51 byte-granularity power-cut trials). Repair
+            # to the last full line, then let verify_chain judge the rest.
+            last_nl = data.rfind(b"\n")
+            keep = last_nl + 1 if last_nl >= 0 else 0
+            os.ftruncate(self.fd, keep)
+            os.fsync(self.fd)
+            text = data[:keep].decode("utf-8")
+            print(f"[ledger] warning: truncated torn tail at offset {keep} "
+                  f"(partial codepoint)", file=os.sys.stderr)
         offset = 0
         for line in text.split("\n"):
             if line == "":

@@ -9,17 +9,19 @@ import hashlib
 import json
 import os
 
+from attenuate import usage_from_records
 from context import build_context
 from effector import Effector
+from fencing import NON_IDEMPOTENT_KINDS, mint_fence, resume_effect_action
 from ledger import Ledger
 from model import estimate_tokens
 from monitor import decide
 from protocol import (
     AGENT_MESSAGE, CLAIM_OBSERVED, CLAIM_VERDICT, DECISION_HUMAN,
-    EFFECT_EXECUTED, INTENT_ADMITTED, INTENT_ASKED, INTENT_DENIED,
-    INTENT_PROPOSED, MODEL_TURN, NEGOTIATION_ACCEPTED, NEGOTIATION_REJECTED,
-    RUN_FINISHED, RUN_PARKED, RUN_RESUMED, RUN_SPAWNED, RUN_STARTED,
-    RUN_WAITING,
+    EFFECT_COMMIT, EFFECT_EXECUTED, EFFECT_SUPERSEDED, INTENT_ADMITTED,
+    INTENT_ASKED, INTENT_DENIED, INTENT_PROPOSED, MODEL_TURN,
+    NEGOTIATION_ACCEPTED, NEGOTIATION_REJECTED, RUN_FINISHED, RUN_PARKED,
+    RUN_RESUMED, RUN_SPAWNED, RUN_STARTED, RUN_WAITING,
     claim_id as compute_claim_id,
 )
 
@@ -27,7 +29,8 @@ from protocol import (
 class Agent:
     def __init__(self, journal_path, run_id, goal, capabilities, model,
                  workspace, clock=None, max_turns=20, max_total_tokens=None,
-                 read_roots=None, run_manager=None, trace_id=None):
+                 read_roots=None, run_manager=None, trace_id=None,
+                 mode=None, device_bus=None, update_state=None):
         self.run_id = run_id
         # M34-0: the causal root — a spawned/dispatched run inherits its
         # parent's trace; a root run traces to itself
@@ -38,9 +41,20 @@ class Agent:
         self.max_turns = max_turns
         self.max_total_tokens = max_total_tokens
         self.run_manager = run_manager
+        self.mode = mode  # SPEC v3: degradation-ladder mode, or None
+        # SPEC v3: compile the grant into an egress ACL once — the
+        # effector enforces reachability, the monitor decides admission;
+        # same data, two doors (defense in depth).
+        from egress import compile_acl
+        allow_domains = (capabilities or {}).get("allow_domains") \
+            if isinstance(capabilities, dict) else None
         self.journal = Ledger(journal_path, clock=clock)
         self.effector = Effector(workspace, read_roots=read_roots,
-                                 run_manager=run_manager)
+                                 run_manager=run_manager,
+                                 egress=compile_acl(allow_domains)
+                                 if allow_domains else None,
+                                 device_bus=device_bus,
+                                 update_state=update_state)
 
     def run(self) -> dict:
         """Run (or resume) to completion; returns the run.finished record."""
@@ -52,6 +66,12 @@ class Agent:
             state = self._replay()
             if state["finished"] is not None:
                 return state["finished"]
+
+            # SPEC v3: the degradation mode rides as a private capability
+            # key — the monitor consults it, the journal never sees it.
+            if self.mode and self.mode != "normal":
+                self.capabilities = dict(self.capabilities)
+                self.capabilities["_mode"] = self.mode
 
             if state["started"] is None:
                 # journal the public capability view only — injected
@@ -128,13 +148,24 @@ class Agent:
                     return receipt  # full marker: parking included
             elif state["admitted_not_executed"] is not None:
                 dangling = state["admitted_not_executed"]
-                receipt = self.effector.execute(dangling["intent"],
-                                                dangling["intent_id"])
-                self.journal.append(EFFECT_EXECUTED, {
-                    "run_id": self.run_id,
-                    "intent_id": dangling["intent_id"],
-                    "receipt": receipt,
-                })
+                # SPEC v3: the fence decides. A durable commit without a
+                # receipt is SUPERSEDED — never re-executed (the effect
+                # may have happened; it will not happen twice). No commit
+                # means no durable promise: execute now, fenced.
+                action = resume_effect_action(
+                    dangling["intent"], self.journal.records,
+                    self.run_id, dangling["intent_id"])
+                if action["action"] == "supersede":
+                    self.journal.append(EFFECT_SUPERSEDED, {
+                        "run_id": self.run_id,
+                        "intent_id": dangling["intent_id"],
+                        "fence": action["fence"],
+                        "reason": "fenced commit without receipt — "
+                                  "re-proposal required"})
+                elif action["action"] == "execute":
+                    receipt, effect_payload = self._execute_fenced(
+                        dangling["intent"], dangling["intent_id"])
+                    self.journal.append(EFFECT_EXECUTED, effect_payload)
 
             index = state["model_turns"]
             cumulative = state["cumulative_tokens"]
@@ -235,6 +266,25 @@ class Agent:
         return getattr(self.model, "model_name", None) or \
             type(self.model).__name__
 
+    def _execute_fenced(self, intent: dict, intent_id: str):
+        """SPEC v3: a non-idempotent effect commits a durable fence
+        BEFORE execution (sync=True flushes everything pending, including
+        the admission); the receipt record carries the fence. Idempotent
+        kinds ride v1 at-least-once semantics unchanged."""
+        fence = None
+        if intent.get("kind") in NON_IDEMPOTENT_KINDS:
+            fence = mint_fence(self.run_id, intent_id)
+            self.journal.append(EFFECT_COMMIT, {
+                "run_id": self.run_id, "intent_id": intent_id,
+                "fence": fence}, sync=True)
+        receipt = self.effector.execute(intent, intent_id,
+                                        run_id=self.run_id)
+        payload = {"run_id": self.run_id, "intent_id": intent_id,
+                   "receipt": receipt}
+        if fence is not None:
+            payload["fence"] = fence
+        return receipt, payload
+
     def _process_intent(self, intent: dict, intent_id: str) -> dict:
         """Propose -> decide -> journal -> (execute -> journal). Returns the
         receipt when admitted, None when denied. Every intent — outer or
@@ -242,6 +292,12 @@ class Agent:
         self.journal.append(INTENT_PROPOSED, {
             "run_id": self.run_id, "intent_id": intent_id, "intent": intent,
         })
+        # SPEC v3: attenuation reads usage from the journal at decision
+        # time — the freshest possible view, still pure (data in).
+        if isinstance(self.capabilities, dict) and \
+                self.capabilities.get("grant") is not None:
+            self.capabilities["_usage"] = usage_from_records(
+                self.journal.records, self.run_id)
         decision = decide(intent, self.capabilities)
         if decision["decision"] == "ask":
             # M5-3: the monitor escalated to the human. Journal the ask,
@@ -258,12 +314,9 @@ class Agent:
                     "run_id": self.run_id, "intent_id": intent_id,
                     "capability": "human-approved",
                     "reason": "approved via approval queue"})
-                receipt = self.effector.execute(intent, intent_id,
-                                                run_id=self.run_id)
-                self.journal.append(EFFECT_EXECUTED, {
-                    "run_id": self.run_id, "intent_id": intent_id,
-                    "receipt": receipt,
-                })
+                receipt, effect_payload = self._execute_fenced(
+                    intent, intent_id)
+                self.journal.append(EFFECT_EXECUTED, effect_payload)
                 waiting = self._maybe_claim(intent, receipt, intent_id)
                 if receipt.get("kind") == "spawn_run":
                     self.journal.append(RUN_SPAWNED, {
@@ -292,6 +345,9 @@ class Agent:
             receipt = None
             if intent.get("kind") == "skill.run":
                 receipt = self._execute_skill(intent, intent_id)
+                effect_payload = {"run_id": self.run_id,
+                                  "intent_id": intent_id,
+                                  "receipt": receipt}
             elif intent.get("kind") == "run.wait":
                 # M23-2: park the run on a named event. The journal
                 # carries the parking; the event's firing resumes it,
@@ -302,8 +358,8 @@ class Agent:
                 return {"__waiting__": True, "parked": True,
                         "event": intent["event"], "intent_id": intent_id}
             elif intent.get("kind") in ("agent.negotiate", "agent.message"):
-                receipt = self.effector.execute(intent, intent_id,
-                                                run_id=self.run_id)
+                receipt, effect_payload = self._execute_fenced(
+                    intent, intent_id)
                 if receipt.get("kind") == "agent_negotiate":
                     self.journal.append(NEGOTIATION_ACCEPTED, {
                         "run_id": self.run_id,
@@ -315,19 +371,13 @@ class Agent:
                         "target_agent": intent["target_agent"],
                         "message": intent["message"]})
             else:
-                receipt = self.effector.execute(intent, intent_id,
-                                                run_id=self.run_id)
+                receipt, effect_payload = self._execute_fenced(
+                    intent, intent_id)
                 waiting = self._maybe_claim(intent, receipt, intent_id)
                 if waiting:
-                    self.journal.append(EFFECT_EXECUTED, {
-                        "run_id": self.run_id, "intent_id": intent_id,
-                        "receipt": receipt,
-                    })
+                    self.journal.append(EFFECT_EXECUTED, effect_payload)
                     return waiting
-            self.journal.append(EFFECT_EXECUTED, {
-                "run_id": self.run_id, "intent_id": intent_id,
-                "receipt": receipt,
-            })
+            self.journal.append(EFFECT_EXECUTED, effect_payload)
             if receipt.get("kind") == "spawn_run":
                 self.journal.append(RUN_SPAWNED, {
                     "run_id": self.run_id,
@@ -392,12 +442,33 @@ class Agent:
         kind = receipt.get("kind")
         if kind == "fetch_url":
             source_kind, source_ref = "web", receipt.get("url")
+        elif kind == "device_read":
+            # SPEC v3: sensor readings are claims — observations the run
+            # did not author. A spoofed or drifted sensor meets the same
+            # machinery as a poisoned page: plausibility bounds and a
+            # cross-sensor check, verdict journaled either way.
+            source_kind = "sensor"
+            source_ref = f"{intent.get('device')}.{intent.get('reading')}"
         elif kind == "read_file" and \
                 str(intent.get("path", "")).startswith("/"):
             source_kind, source_ref = "file-external", intent.get("path")
         else:
             return None  # run-authored work is its own provenance
-        content = receipt.get("content")
+        if kind == "device_read":
+            tolerance = None
+            bus = getattr(self.effector, "device_bus", None)
+            dev = bus.device(intent.get("device")) if bus else None
+            tolerance = ((dev or {}).get("cross_check") or {}) \
+                .get("tolerance")
+            content = json.dumps({
+                "device": intent.get("device"),
+                "reading": intent.get("reading"),
+                "value": receipt.get("value"),
+                "unit": receipt.get("unit"),
+                "bounds": receipt.get("bounds"),
+                "tolerance": tolerance})
+        else:
+            content = receipt.get("content")
         if content is None and receipt.get("ref"):
             artifact = os.path.join(self.effector.workspace, receipt["ref"])
             content = open(artifact).read() if os.path.exists(artifact) \
@@ -613,6 +684,18 @@ class Agent:
                 trailing_turn = None
             elif rtype == EFFECT_EXECUTED:
                 admitted_not_executed = None
+                trailing_turn = None
+            elif rtype == EFFECT_COMMIT:
+                # SPEC v3: the durable promise for the dangling effect —
+                # resume consults it (fencing), replay just records it
+                if admitted_not_executed is not None and \
+                        payload.get("intent_id") == \
+                        admitted_not_executed["intent_id"]:
+                    admitted_not_executed["committed_fence"] = \
+                        payload.get("fence")
+            elif rtype == EFFECT_SUPERSEDED:
+                admitted_not_executed = None
+                last_proposed = None
                 trailing_turn = None
             elif rtype == RUN_PARKED:
                 # M23-2: a parked run resolved its intent — the wait IS

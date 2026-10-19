@@ -40,6 +40,13 @@ class Registry:
             self.journal.open()
             self._open = True
 
+    def close(self):
+        """Release the journal fd; the next register reopens lazily.
+        Records stay readable in memory after close (Ledger contract)."""
+        if self._open:
+            self.journal.close()
+            self._open = False
+
     @staticmethod
     def artifact_id(kind: str, content) -> str:
         body = hashlib.sha256(

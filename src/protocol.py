@@ -84,6 +84,13 @@ API_REJECTED = "api.rejected"
 # Engine record types (M39): conditional plans
 WORKFLOW_PLAN = "workflow.plan"
 
+# Edge-profile record types (SPEC v3, M51)
+EFFECT_COMMIT = "effect.commit"        # durable fence before a non-idempotent effect
+EFFECT_SUPERSEDED = "effect.superseded"  # committed fence, no receipt: never re-execute
+NODE_MODE = "node.mode"                # the degradation ladder transition
+UPDATE_APPLIED = "update.applied"      # A/B slot flip (self-update as an effect)
+UPDATE_ROLLED_BACK = "update.rolled_back"
+
 RECORD_TYPES = frozenset({
     RUN_STARTED, RUN_RESUMED, RUN_SPAWNED, MODEL_TURN,
     INTENT_PROPOSED, INTENT_ADMITTED, INTENT_DENIED,
@@ -99,6 +106,8 @@ RECORD_TYPES = frozenset({
     SCHEDULE_CREATED, SCHEDULE_FIRED, SCHEDULE_DELETED,
     TRIGGER_CREATED, TRIGGER_FIRED, TRIGGER_CURSOR, RUN_PARKED,
     DISPATCH_SENT, DISPATCH_RECEIVED, API_REJECTED, WORKFLOW_PLAN,
+    EFFECT_COMMIT, EFFECT_SUPERSEDED, NODE_MODE,
+    UPDATE_APPLIED, UPDATE_ROLLED_BACK,
 })
 
 
@@ -116,6 +125,8 @@ INTENT_KINDS = frozenset({
     "model.route", "memory.recall", "skill.run", "run.fork",
     "package.install", "model.merge", "agent.negotiate", "agent.message",
     "run.wait",
+    # SPEC v3 (edge profile)
+    "device.command", "device.read", "update.apply",
 })
 
 
@@ -203,6 +214,22 @@ def validate_intent(intent) -> None:
         adapters = intent.get("adapter_names")
         if not isinstance(adapters, list) or len(adapters) < 2:
             raise ValueError("model.merge requires >= 2 adapter_names")
+    if kind == "device.command":
+        for field in ("device", "command"):
+            if not isinstance(intent.get(field), str) or not intent.get(field):
+                raise ValueError(f"device.command requires {field}")
+        if not isinstance(intent.get("args"), dict):
+            raise ValueError("device.command requires an args object")
+    if kind == "device.read":
+        for field in ("device", "reading"):
+            if not isinstance(intent.get(field), str) or not intent.get(field):
+                raise ValueError(f"device.read requires {field}")
+    if kind == "update.apply":
+        manifest = intent.get("manifest")
+        if not isinstance(manifest, dict) or \
+                not isinstance(manifest.get("version"), str) or \
+                not manifest.get("version"):
+            raise ValueError("update.apply requires a manifest with version")
 
 
 ENVELOPE_FIELDS = frozenset({"v", "seq", "ts", "type", "payload", "prev", "hash"})

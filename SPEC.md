@@ -170,3 +170,123 @@ outside the sandbox, its outputs become claims.
 Stdlib-only Python 3.9 for Milestone 0: the only toolchain on the machine, zero
 dependencies for the TCB. The wire format above is language-neutral; the TCB can
 be rewritten in Rust later without changing this document.
+
+## SPEC v3 — the edge profile (additive, M51)
+
+Additive on v2; v1/v2 semantics are unchanged where not stated. The edge
+profile adapts the frozen protocol to edge deployment: flash durability,
+power loss as the normal case, no trusted clock, physical devices, an
+egress boundary, and self-update as a governed effect.
+
+### Durability modes and the window
+
+`Ledger(path, durability="fsync"|"window", window_ms=W)`.
+
+- `fsync` (default): the v1 invariant — an append that returns is durable.
+- `window`: records are durable within `window_ms`; `append(..., sync=True)`
+  flushes everything pending (including earlier appends) before returning;
+  `flush()` is the explicit boundary; `durable_seq` is the resume cursor.
+
+The unsynced tail of a window ledger is expected to be lost on power cut;
+torn-tail repair on open is the normal path. **The window is sound for
+effects only under fencing** (below) — an idempotent effect may re-run
+after a lost tail (at-least-once, as v1); a non-idempotent effect may not,
+and fencing is what prevents it.
+
+### Fencing — at-most-once for non-idempotent effects
+
+`NON_IDEMPOTENT_KINDS = {device.command, update.apply}` — effects the
+world cannot un-happen. Everything else keeps v1 at-least-once semantics.
+
+Protocol: on admission of a non-idempotent intent the loop journals
+`effect.commit {run_id, intent_id, fence}` with **sync=True** — durable
+BEFORE execution — then executes, then journals `effect.executed` with the
+same `fence`. `fence = "fence-" + sha256(run_id, intent_id)[:16]` —
+deterministic, unique per (run, intent); a re-proposal under a new intent
+id gets a new fence (that is how the model asks again).
+
+Resume rule for a dangling admitted intent (pure, derived from the journal):
+
+- no `effect.commit` → execute now (fenced)
+- `effect.commit` without a receipt → **supersede**: journal
+  `effect.superseded` and DO NOT re-execute; the effect may have happened,
+  it will not happen twice. The model sees the supersede and re-proposes
+  under a new intent id if it still wants the effect.
+- receipt or supersede present → done
+
+The abstract protocol (phases, crash points, resume) is exhaustively
+model-checked in `src/fencing.py:modelcheck` — every interleaving up to
+the crash depth, zero violations required.
+
+### Grant attenuation — budgets, never wall time
+
+`capabilities["grant"] = {"max_effects": N, "max_tokens": T}` (optional).
+The caller injects journal-derived usage as `_usage` (private, never
+journaled); the monitor denies when the projected next effect exceeds the
+grant. A partitioned node has no trusted clock; it always has its ledger.
+Spawned children may carry a `grant` that must fit inside the parent's
+remaining budget (escalation denied, like every other capability).
+
+### The degradation ladder
+
+`normal → partitioned → brownout → recovery` (`src/modes.py`). Each mode
+suspends a declared set of intent kinds (deeper = superset, enforced by
+test); the monitor denies suspended kinds with the mode named in the
+reason. Transitions journal `node.mode {from, to, cause}` in the system
+ledger; mode is derived state (`current_mode(records)`). Downward is
+always allowed; upward climbs one rung at a time unless `cause="boot"`.
+
+### Typed device capabilities
+
+Devices are declarations: commands with param schemas, reversibility,
+reading bounds, and an optional cross-check partner. Intents:
+`device.command {device, command, args}` and `device.read {device,
+reading}`, gated by `allow_devices` + the injected catalog (`_devices`).
+Irreversible commands are DENIED by default and reach the human only via
+`ask_on.intents` — irreversible physical effects are approved, never
+assumed. Sensor readings enter the believe pipe as claims (source kind
+`sensor`): `plausibility` (declared bounds ride with the claim) and
+`cross_sensor` (the partner is read from the bus, never from the claim)
+verify or reject; verdicts journal like every other claim.
+
+### Egress — the grant compiled into reachability
+
+`egress.compile_acl(allow_domains)` produces a default-deny ACL artifact;
+`render_proxy_conf` emits the deployable config (an OS-level proxy on a
+gateway is the intended enforcement point). In-process, the compiled ACL
+is wired into the effector as configuration (like read_roots): a fetch to
+a host not in the ACL never opens a socket. Decision-time (monitor) and
+reachability-time (egress) read the same grant — two locks on one door.
+
+### Self-update as a governed effect
+
+`update.apply {manifest}` gated by `allow_update`, NON-idempotent
+(fenced). The manifest carries versioned artifacts with sha256s; the
+effect flips the A/B slot and journals `update.applied`; `update.rolled_back`
+records the flip back. The previously active slot is kept verbatim — that
+IS the rollback.
+
+### Portability (recorded decisions)
+
+- The kernel imports on any host: `fcntl` is optional; without it the
+  cross-process lock is a no-op valid only under the single-writer
+  contract (one process owns one journal).
+- On win32, journal fds open with `O_BINARY` — the CRT silently translates
+  `\n`→`\r\n` otherwise, corrupting byte offsets (a real find: the suite
+  ran on Windows for the first time under M51).
+- A failed `Ledger.open()` leaks no descriptor.
+- Torn tails include partial UTF-8 codepoints (`ensure_ascii=false`); they
+  repair to the last full line, then verify_chain judges the rest.
+
+### Edge evaluation harness
+
+- `src/modelcheck.py` logic lives in `fencing.modelcheck` — exhaustive
+  interleavings, not samples.
+- `src/powercut.py` — truncation at EVERY byte offset (flash tears
+  mid-write), repair, chain verify, no-double-fire assertion.
+- `src/os_tax.py` — the governance tax measured: append µs (fsync and
+  window), record bytes, decision µs. Reference numbers (dev host, NTFS,
+  Python 3.13): append ≈ 2100–3100 µs fsync vs ≈ 28–50 µs window (W=50 ms)
+  — the durability window is a ~75× tax cut; decide ≈ 0.7 µs — the
+  monitor is free; ≈ 316 B/record — flash wear math starts here.
+  Target-SoC numbers belong in `docs/EDGE-EVALUATION.md` when measured.

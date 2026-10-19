@@ -46,7 +46,11 @@ class Federation:
         cid = fact_content.get("claim_id", "unknown")
         payload = {"instance": self.instance_name, "kind": "fact",
                    "claim_id": cid, "content": self._stamp(fact_content)}
-        path = os.path.join(self._inbox, f"fact-{cid[:24]}.json")
+        # content ids contain ':' (sha256:...) — illegal in win32 filenames
+        # (NTFS reads it as an alternate-data-stream separator and the
+        # bytes vanish into a stream nothing reads). M51: sanitize.
+        safe_cid = cid.replace(":", "-")[:24]
+        path = os.path.join(self._inbox, f"fact-{safe_cid}.json")
         with open(path, "w") as f:
             json.dump(payload, f, sort_keys=True)
         return path
@@ -56,7 +60,8 @@ class Federation:
         payload = {"instance": self.instance_name, "kind": "skill",
                    "skill_name": skill_name,
                    "content": self._stamp(skill_content)}
-        path = os.path.join(self._inbox, f"skill-{skill_name}.json")
+        safe_name = str(skill_name).replace(":", "-")
+        path = os.path.join(self._inbox, f"skill-{safe_name}.json")
         with open(path, "w") as f:
             json.dump(payload, f, sort_keys=True)
         return path

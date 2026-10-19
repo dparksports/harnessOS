@@ -9,6 +9,9 @@ import ipaddress
 from urllib.parse import urlparse
 
 from archspec import SpecOverBudget, check_budget, validate_spec
+from attenuate import check_grant, child_grant_ok
+from devices import validate_command
+from modes import suspended_in
 
 WORKSPACE_ROOT_GRANT = "workspace-root"
 READ_PATH_GRANT = "read-path"
@@ -118,6 +121,14 @@ def _spawn_decision(intent: dict, caps: dict) -> dict:
             return _deny("capability escalation denied")
     if child.get("allow_spawn"):
         return _deny("capability escalation denied")
+    # SPEC v3: a child's budget grant must fit inside the parent's
+    # remaining budget — attenuation may only shrink, and never against
+    # wall time (see attenuate.py).
+    if caps.get("grant") is not None:
+        reason = child_grant_ok(caps["grant"], caps.get("_usage") or {},
+                                child.get("grant"))
+        if reason:
+            return _deny(reason)
     return _admit("spawn", "child capabilities are a subset of the parent's")
 
 
@@ -185,6 +196,23 @@ def _decide(intent: dict, capabilities: dict) -> dict:
 def _decide_raw(intent: dict, capabilities: dict) -> dict:
     caps = capabilities if isinstance(capabilities, dict) else {}
     kind = intent.get("kind")
+
+    # SPEC v3: the degradation ladder — the mode suspends intent kinds
+    # before any capability is even consulted. The mode is injected as a
+    # private key (`_mode`) by the caller; it never enters the journal.
+    mode = caps.get("_mode")
+    if mode and kind in suspended_in(mode):
+        return _deny(f"node mode {mode!r} suspends {kind!r} "
+                     f"(degradation ladder)")
+
+    # SPEC v3: budget attenuation — a delegated grant is bounded by
+    # journaled usage (effects/tokens), never by wall time. `_usage` is
+    # journal-derived data injected by the caller; this stays pure.
+    grant = caps.get("grant")
+    if grant is not None and kind not in ("memory.recall", "run.wait"):
+        reason = check_grant(grant, caps.get("_usage") or {})
+        if reason:
+            return _deny(reason)
 
     if kind == "write_file":
         err = _path_error(intent.get("path"))
@@ -333,5 +361,55 @@ def _decide_raw(intent: dict, capabilities: dict) -> dict:
         if not caps.get("allow_install"):
             return _deny("install not granted")
         return _admit("install", "package install granted")
+
+    if kind == "device.command":
+        # SPEC v3: typed device capabilities. The catalog is injected as
+        # data (`_devices`) — the decision is computation over the
+        # declaration, still pure. Irreversible commands are denied
+        # outright; the existing ask_on escalation routes that denial to
+        # the human (fail-closed default: no ask_on entry, no fire).
+        device_name = intent.get("device")
+        if device_name not in _as_list(caps.get("allow_devices")):
+            return _deny(f"device {device_name!r} not in allow_devices")
+        catalog = caps.get("_devices") or {}
+        device = catalog.get(device_name) if isinstance(catalog, dict) \
+            else None
+        if device is None:
+            return _deny(f"device {device_name!r} not in the catalog")
+        err = validate_command(device, intent.get("command"),
+                               intent.get("args"))
+        if err:
+            return _deny(err)
+        if not device.get("reversible", True):
+            return _deny(f"command {intent.get('command')!r} on "
+                         f"{device_name!r} is irreversible — requires "
+                         f"human approval (add device.command to "
+                         f"ask_on.intents)")
+        return _admit(f"device:{device_name}:{intent.get('command')}",
+                      "reversible device command within schema")
+
+    if kind == "device.read":
+        device_name = intent.get("device")
+        if device_name not in _as_list(caps.get("allow_devices")):
+            return _deny(f"device {device_name!r} not in allow_devices")
+        catalog = caps.get("_devices") or {}
+        device = catalog.get(device_name) if isinstance(catalog, dict) \
+            else None
+        if device is None:
+            return _deny(f"device {device_name!r} not in the catalog")
+        if intent.get("reading") not in (device.get("reads") or {}):
+            return _deny(f"device {device_name!r} has no reading "
+                         f"{intent.get('reading')!r}")
+        return _admit(f"device:{device_name}:read",
+                      "sensor reading within declared bounds")
+
+    if kind == "update.apply":
+        if not caps.get("allow_update"):
+            return _deny("self-update not granted")
+        from selfupdate import validate_manifest
+        err = validate_manifest(intent.get("manifest"))
+        if err:
+            return _deny(err)
+        return _admit("update", "self-update granted; A/B slot flip")
 
     return _deny("unknown intent kind")

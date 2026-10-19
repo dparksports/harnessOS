@@ -3,7 +3,10 @@
 Admission is the caller's job — the agent loop journals the admission before
 calling execute(). The effector never reads capabilities and never decides;
 `read_roots` is configuration wired by the caller (which absolute paths it may
-touch), not policy evaluation.
+touch), not policy evaluation. SPEC v3 adds two more wired-as-configuration
+enforcement points in the same spirit: `egress` (the compiled allow_domains
+ACL checked before any fetch leaves the node) and `device_bus` (the SimBus,
+or a real driver, behind the device.command/device.read contract).
 """
 
 import json
@@ -17,10 +20,14 @@ MAX_FETCH_BODY = 1024 * 1024
 
 
 class Effector:
-    def __init__(self, workspace: str, read_roots=None, run_manager=None):
+    def __init__(self, workspace: str, read_roots=None, run_manager=None,
+                 egress=None, device_bus=None, update_state=None):
         self.workspace = os.path.abspath(workspace)
         self.read_roots = [os.path.abspath(r) for r in (read_roots or [])]
         self.run_manager = run_manager
+        self.egress = egress            # compiled ACL (dict) or None
+        self.device_bus = device_bus    # SimBus or real driver, or None
+        self.update_state = update_state  # A/B slot state path, or None
         os.makedirs(self.workspace, exist_ok=True)
         os.makedirs(os.path.join(self.workspace, "artifacts"), exist_ok=True)
 
@@ -36,6 +43,12 @@ class Effector:
             return self._run_command(intent, intent_id)
         if kind == "fetch_url":
             return self._fetch_url(intent, intent_id)
+        if kind == "device.command":
+            return self._device_command(intent)
+        if kind == "device.read":
+            return self._device_read(intent)
+        if kind == "update.apply":
+            return self._update_apply(intent)
         if kind == "spawn_run":
             return self._spawn_run(intent, intent_id, run_id)
         if kind == "train.start":
@@ -63,6 +76,31 @@ class Effector:
         if kind == "model.merge":
             return self._model_merge(intent, run_id)
         raise ValueError(f"effector cannot execute intent kind: {kind!r}")
+
+    def _device_command(self, intent: dict) -> dict:
+        if self.device_bus is None:
+            return {"kind": "device_command",
+                    "device": intent.get("device"),
+                    "error": "no device bus attached"}
+        return self.device_bus.command(intent.get("device"),
+                                       intent.get("command"),
+                                       intent.get("args") or {})
+
+    def _device_read(self, intent: dict) -> dict:
+        if self.device_bus is None:
+            return {"kind": "device_read",
+                    "device": intent.get("device"),
+                    "error": "no device bus attached"}
+        return self.device_bus.read(intent.get("device"),
+                                    intent.get("reading"))
+
+    def _update_apply(self, intent: dict) -> dict:
+        if self.update_state is None:
+            return {"kind": "update_apply",
+                    "error": "no update state attached"}
+        import selfupdate
+        return selfupdate.apply_update(self.update_state,
+                                       intent.get("manifest"))
 
     def _package_install(self, intent: dict, run_id) -> dict:
         if self.run_manager is None:
@@ -386,6 +424,15 @@ class Effector:
 
     def _fetch_url(self, intent: dict, intent_id: str) -> dict:
         url = intent["url"]
+        if self.egress is not None:
+            # SPEC v3: the compiled grant, enforced at the enforcement
+            # point. The monitor already decided; this closes the gap
+            # between "allowed to ask" and "able to reach".
+            from egress import url_allowed
+            ok, reason = url_allowed(self.egress, url)
+            if not ok:
+                return {"kind": "fetch_url", "url": url,
+                        "error": f"egress: {reason}"}
         try:
             req = urllib.request.Request(
                 url, headers={"User-Agent": "harnessOS/0.2"})
@@ -417,6 +464,17 @@ class Effector:
         if source_kind == "file-external" and os.path.isfile(source_ref):
             with open(source_ref) as f:
                 return f.read()
+        if source_kind == "sensor" and self.device_bus is not None:
+            # re-observation for the cross-sensor verifier: read the
+            # declared partner directly from the bus, never from the claim
+            device, _, reading = source_ref.partition(".")
+            device_def = self.device_bus.device(device)
+            cross = (device_def or {}).get("cross_check") or {}
+            partner_value = self.device_bus.paired_value(device, reading)
+            if partner_value is None:
+                return None
+            return json.dumps({"value": partner_value,
+                               "tolerance": cross.get("tolerance")})
         return None
 
     def _body_payload(self, intent_id: str, label: str, data: bytes) -> dict:

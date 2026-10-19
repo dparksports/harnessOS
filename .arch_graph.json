@@ -1,0 +1,223 @@
+{
+ "agent": [
+  "context",
+  "effector",
+  "ledger",
+  "model",
+  "monitor",
+  "protocol",
+  "tiering",
+  "turncache",
+  "verifiers"
+ ],
+ "agents": [
+  "ledger",
+  "model",
+  "protocol",
+  "registry",
+  "scheduler"
+ ],
+ "archspec": [],
+ "auto": [
+  "agent",
+  "backup",
+  "chaos",
+  "distiller",
+  "fleet",
+  "learning",
+  "ledger",
+  "profiler",
+  "scheduler"
+ ],
+ "backup": [],
+ "bench": [
+  "learning",
+  "profiler"
+ ],
+ "chaos": [],
+ "cli": [
+  "backup",
+  "doctor",
+  "learning",
+  "ledger",
+  "memory",
+  "profiler",
+  "protocol",
+  "registry",
+  "server"
+ ],
+ "client": [],
+ "collector": [
+  "deps",
+  "ledger"
+ ],
+ "context": [],
+ "deps": [],
+ "dispatch": [],
+ "distiller": [],
+ "doctor": [
+  "ledger"
+ ],
+ "effector": [
+  "memory",
+  "protocol"
+ ],
+ "federation": [
+  "ledger",
+  "monitor",
+  "protocol"
+ ],
+ "fleet": [
+  "dispatch",
+  "federation",
+  "ledger",
+  "protocol",
+  "scheduler"
+ ],
+ "fuzz": [
+  "ledger"
+ ],
+ "harness_cli": [
+  "agents",
+  "auto",
+  "backup",
+  "collector",
+  "deps",
+  "doctor",
+  "fleet",
+  "harness_meta",
+  "ledger",
+  "merkle",
+  "metrics",
+  "model",
+  "policy",
+  "protocol",
+  "query",
+  "registry",
+  "scheduler",
+  "schedules",
+  "server",
+  "spend",
+  "story",
+  "trace",
+  "watch",
+  "ws"
+ ],
+ "harness_meta": [],
+ "improvement": [
+  "distiller",
+  "learning",
+  "profiler",
+  "scheduler"
+ ],
+ "integration": [
+  "metrics",
+  "scheduler"
+ ],
+ "learning": [],
+ "ledger": [
+  "protocol"
+ ],
+ "manifest": [
+  "monitor",
+  "protocol"
+ ],
+ "memory": [],
+ "merkle": [
+  "ledger",
+  "protocol",
+  "query"
+ ],
+ "metrics": [
+  "ledger"
+ ],
+ "migrations": [
+  "ledger",
+  "protocol"
+ ],
+ "model": [
+  "protocol"
+ ],
+ "monitor": [
+  "archspec",
+  "policy"
+ ],
+ "plugins": [
+  "protocol"
+ ],
+ "policy": [
+  "protocol"
+ ],
+ "profiler": [],
+ "protocol": [],
+ "query": [],
+ "recovery": [
+  "scheduler",
+  "schedules",
+  "triggers"
+ ],
+ "registry": [
+  "agents",
+  "ledger",
+  "policy",
+  "protocol"
+ ],
+ "retention": [
+  "ledger"
+ ],
+ "run": [
+  "agent",
+  "ledger",
+  "model"
+ ],
+ "scheduler": [
+  "agent",
+  "effector",
+  "ledger",
+  "manifest",
+  "model",
+  "monitor",
+  "protocol",
+  "registry",
+  "spend",
+  "trainer"
+ ],
+ "schedules": [
+  "agents",
+  "ledger",
+  "protocol",
+  "scheduler"
+ ],
+ "server": [
+  "metrics",
+  "protocol",
+  "scheduler",
+  "triggers"
+ ],
+ "spend": [],
+ "story": [
+  "ledger"
+ ],
+ "tiering": [],
+ "trace": [],
+ "trainer": [],
+ "triggers": [
+  "ledger",
+  "protocol",
+  "scheduler"
+ ],
+ "turncache": [
+  "protocol"
+ ],
+ "verifiers": [],
+ "watch": [
+  "auto",
+  "fleet",
+  "retention",
+  "scheduler",
+  "schedules",
+  "triggers"
+ ],
+ "webhooks": [],
+ "ws": []
+}
