@@ -103,8 +103,10 @@ power-cut trials zero violations; chain verify < journal size.
 
 ## 9. Known-open items (the honest list)
 
-1. **Process isolation** (2.3) — jails/WASM effector classes; the single
-   biggest gap between this and a shippable edge node.
+1. **Process isolation** (2.3) — now has a decided path: the hypervisor
+   plane (ADR-0010) — capability grants become device assignment, resume
+   becomes checkpoint/restore, egress becomes vSwitch/NIC policy; WASM
+   effector class (M54) covers pure compute before the node VM (M55).
 2. **Streaming ledger** (3.4) — memory grows with journal bytes.
 3. **Retention default-on** (3.3) — policy flip + test.
 4. **Real drivers + real power rig** (5.4, 3.5) — SimBus and byte-trials
