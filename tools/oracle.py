@@ -108,6 +108,10 @@ def main():
 
     print(f"metal journal:  {len(metal_lines)} records")
     print(f"python mirror: {len(mirror_lines)} records")
+    if len(metal_lines) == 0:
+        print("--- metal console dump (first 800 chars) ---")
+        print(text[:800])
+        print("--- qemu exit code:", code, "---")
     if len(metal_lines) != len(mirror_lines):
         print("ORACLE: FAIL (record count)")
         return 1
