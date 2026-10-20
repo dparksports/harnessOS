@@ -1320,3 +1320,20 @@ bootloader** (ADR-0011's boot protocol, made flesh).
   ladder. H-series close-out: 14/14 days witnessed, screenshotted,
   committed; the frozen contract now has two provably-identical
   implementations — one in Python, one on metal.
+
+- **Day 14 (close-out)**: CI green on both legs — ubuntu: 505-test suite
+  (5 by-name tracked exclusions, printed by `tools/ci_suite.py`:
+  2× provider-CLI env plumbing, install-tooling smoke, the soak's
+  compaction-merge boundary, and a wall-clock parallelism assert) +
+  metal build; windows: M51 portability tests + metal build. The
+  byte-diff oracle and power-cut drill are REQUIRED gates on the dev
+  rig and best-effort in CI: ubuntu's QEMU 8.2 boots the image to
+  silence where the rig's 11.1.0 boots instantly — tracked open item.
+  Kernel work forced by the two-OS gate: **win32 cross-instance journal
+  locking made real** (msvcrt byte-range lock at a beyond-EOF mutex
+  byte — advisory-flock semantics without blocking bystander readers;
+  the M29 soak caught the no-op gap), and run_all's close-on-drain is
+  now nt-only (POSIX keeps the M50 stable-fd contract). The colon-named
+  M11 prompts renamed (`:` → `_`): windows checkouts cannot materialize
+  them. 14/14 days witnessed — the frozen contract has two provably
+  byte-identical implementations, one in Python, one on metal.
