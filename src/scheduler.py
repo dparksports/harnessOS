@@ -927,12 +927,13 @@ class RunManager:
                             rec["payload"]["outcome"]
             return outcomes
         finally:
-            # release the journals on drain — POSIX tolerates deleting an
-            # open file, win32 does not; both reopen lazily on next use
-            # (M51: the suite running green on Windows depends on this)
-            self.close()
-            if self._registry is not None:
-                self._registry.close()
+            # win32 cannot delete open files — release the journals on
+            # drain there. POSIX keeps the M50 behavior (open across
+            # drains): the concurrency soak depends on stable fds.
+            if os.name == "nt":
+                self.close()
+                if self._registry is not None:
+                    self._registry.close()
 
     def close(self):
         if self._sysj_open:

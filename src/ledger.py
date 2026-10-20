@@ -36,12 +36,23 @@ try:
 
     def _unlock_fd(fd) -> None:
         fcntl.flock(fd, fcntl.LOCK_UN)
-except ImportError:  # win32 and other non-POSIX hosts — see module docstring
+except ImportError:  # win32: byte-range lock — see module docstring
+    import msvcrt
+
+    # POSIX flock is ADVISORY — bystander readers are never blocked.
+    # win32 byte-range locks are MANDATORY, so the mutex byte lives
+    # beyond EOF: writers contend on it, readers of [0, size) never
+    # touch it. (Journals are compacted long before 1 GiB; even past
+    # it, the lock stays a correct mutex — only that byte is guarded.)
+    _LOCK_BYTE = 0x4000_0000
+
     def _lock_fd(fd) -> None:
-        pass
+        os.lseek(fd, _LOCK_BYTE, os.SEEK_SET)
+        msvcrt.locking(fd, msvcrt.LK_LOCK, 1)
 
     def _unlock_fd(fd) -> None:
-        pass
+        os.lseek(fd, _LOCK_BYTE, os.SEEK_SET)
+        msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
 
 
 class ChainError(Exception):
@@ -101,31 +112,34 @@ class Ledger:
 
     def open(self) -> "Ledger":
         with self._lock:
-            if self.fd is not None:
-                return self
-            parent = os.path.dirname(os.path.abspath(self.path))
-            os.makedirs(parent, exist_ok=True)
-            # O_APPEND is load-bearing: multiple Ledger instances (and
-            # processes) share one journal file — every write must
-            # atomically land at EOF, never at a stale fd offset (which
-            # would overwrite sibling records).
-            # O_BINARY (win32) is load-bearing too: without it the CRT
-            # translates \n -> \r\n on write and \r\n -> \n on read, so
-            # byte offsets in _load diverge from the file and the chain
-            # breaks. Found by running the suite on win32 (M51) — the
-            # fcntl import had always crashed before this path could run.
-            flags = os.O_RDWR | os.O_CREAT | os.O_APPEND
-            if hasattr(os, "O_BINARY"):
-                flags |= os.O_BINARY
-            self.fd = os.open(self.path, flags, 0o644)
-            try:
-                self._load()
-            except BaseException:
-                # a failed open leaks no descriptor — on win32 a leaked
-                # fd blocks file deletion; everywhere it holds a lock
-                os.close(self.fd)
-                self.fd = None
-                raise
+            return self._open_locked()
+
+    def _open_locked(self) -> "Ledger":
+        if self.fd is not None:
+            return self
+        parent = os.path.dirname(os.path.abspath(self.path))
+        os.makedirs(parent, exist_ok=True)
+        # O_APPEND is load-bearing: multiple Ledger instances (and
+        # processes) share one journal file — every write must
+        # atomically land at EOF, never at a stale fd offset (which
+        # would overwrite sibling records).
+        # O_BINARY (win32) is load-bearing too: without it the CRT
+        # translates \n -> \r\n on write and \r\n -> \n on read, so
+        # byte offsets in _load diverge from the file and the chain
+        # breaks. Found by running the suite on win32 (M51) — the
+        # fcntl import had always crashed before this path could run.
+        flags = os.O_RDWR | os.O_CREAT | os.O_APPEND
+        if hasattr(os, "O_BINARY"):
+            flags |= os.O_BINARY
+        self.fd = os.open(self.path, flags, 0o644)
+        try:
+            self._load()
+        except BaseException:
+            # a failed open leaks no descriptor — on win32 a leaked
+            # fd blocks file deletion; everywhere it holds a lock
+            os.close(self.fd)
+            self.fd = None
+            raise
         return self
 
     def reload(self) -> "Ledger":
@@ -145,8 +159,8 @@ class Ledger:
                     self._unsynced = 0
                 os.close(self.fd)
                 self.fd = None
-                # records stay readable after close: the scheduler inspects
-                # a run's journal after the agent closes it
+                # records stay readable after close: the scheduler
+                # inspects a run's journal after the agent closes it
 
     def flush(self) -> int:
         """Make every appended record durable. Returns the durable seq + 1.
@@ -201,6 +215,7 @@ class Ledger:
                 line = json.dumps(record, sort_keys=True,
                                   separators=(",", ":"),
                                   ensure_ascii=False) + "\n"
+
                 # write-all: a short write must never silently truncate a
                 # record — the torn-tail repair assumes whole missing lines
                 data = memoryview(line.encode("utf-8"))
@@ -222,7 +237,7 @@ class Ledger:
                     self._last_sync = time.monotonic()
             finally:
                 _unlock_fd(self.fd)
-        return record
+            return record
 
     def _load(self) -> None:
         """Parse the file into self.records. The caller holds self._lock.
@@ -242,15 +257,15 @@ class Ledger:
         except UnicodeDecodeError:
             # torn mid-codepoint: journals are ensure_ascii=false, so a
             # cut inside a multi-byte character is a NORMAL torn tail
-            # (found by the M51 byte-granularity power-cut trials). Repair
-            # to the last full line, then let verify_chain judge the rest.
+            # (found by the M51 byte-granularity power-cut trials).
+            # Repair to the last full line; verify_chain judges the rest.
             last_nl = data.rfind(b"\n")
             keep = last_nl + 1 if last_nl >= 0 else 0
             os.ftruncate(self.fd, keep)
             os.fsync(self.fd)
             text = data[:keep].decode("utf-8")
-            print(f"[ledger] warning: truncated torn tail at offset {keep} "
-                  f"(partial codepoint)", file=os.sys.stderr)
+            print(f"[ledger] warning: truncated torn tail at offset "
+                  f"{keep} (partial codepoint)", file=os.sys.stderr)
         offset = 0
         for line in text.split("\n"):
             if line == "":
@@ -259,11 +274,11 @@ class Ledger:
                 self.records.append(json.loads(line))
             except json.JSONDecodeError:
                 if offset + len(line.encode("utf-8")) >= size:
-                    # torn tail: crash mid-write; truncate to last good record
+                    # torn tail: crash mid-write; truncate to last good
                     os.ftruncate(self.fd, offset)
                     os.fsync(self.fd)
-                    print(f"[ledger] warning: truncated torn tail at offset {offset}",
-                          file=os.sys.stderr)
+                    print(f"[ledger] warning: truncated torn tail at "
+                          f"offset {offset}", file=os.sys.stderr)
                     break
                 raise ChainError(f"corrupt journal line at offset {offset}")
             offset += len(line.encode("utf-8")) + 1
