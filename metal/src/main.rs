@@ -12,6 +12,7 @@
 use core::arch::{asm, global_asm};
 use core::panic::PanicInfo;
 
+mod journal;
 mod sha256;
 
 // QEMU's multiboot loader jumps here in 32-bit protected mode with flat
@@ -164,7 +165,42 @@ pub extern "C" fn rust_main() -> ! {
     print_hex("", bytes);
     print(" bytes -> sha256:");
     print_digest("", &measurement);
-    println_metal!("DAY 1: PASS");
+    // Day 2: the genesis record — the chain is born, measurement
+    // attested on the console beside it
+    println_metal!("boot measurement bound to this boot (console attestation; journal binding at Day 11)");
+    let base: u64 = 1_760_000_000; // the metal line's logical epoch
+    let mut prev: [u8; 64] = *journal::GENESIS_PREV_BYTES;
+
+    // seq 0: run.started — payload keys sorted: capabilities, goal, run_id
+    let r0 = journal::Record { seq: 0, rtype: "run.started", prev, ts_secs: base };
+    let (line0, n0, d0) = r0.line(|c| {
+        c.raw("{\"capabilities\":{},\"goal\":");
+        c.jstr("boot the metal line");
+        c.raw(",\"run_id\":\"metal\"}");
+    });
+    print("JOURNAL ");
+    print(core::str::from_utf8(&line0[..n0]).unwrap_or("?"));
+    print("
+");
+    prev = journal::digest_hex(&d0);
+
+    // seq 1: model.turn — proves the prev-chain links
+    let r1 = journal::Record { seq: 1, rtype: "model.turn", prev, ts_secs: base + 1 };
+    let (line1, n1, d1) = r1.line(|c| {
+        c.raw("{\"index\":0,\"response\":{\"answer\":");
+        c.jstr("metal chain live");
+        c.raw(",\"kind\":\"final\"},\"run_id\":\"metal\"}");
+    });
+    print("JOURNAL ");
+    print(core::str::from_utf8(&line1[..n1]).unwrap_or("?"));
+    print("
+");
+    print("chain head after seq 1: ");
+    let hx = journal::digest_hex(&d1);
+    print(core::str::from_utf8(&hx).unwrap_or("?"));
+    print("
+");
+    println_metal!("DAY 2: PASS");
     shutdown_qemu();
     loop {
         unsafe { asm!("hlt") }

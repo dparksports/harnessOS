@@ -1,0 +1,8 @@
+harnessOS metal — day 1
+sha256 self-test: PASS (FIPS 180-4 'abc' vector)
+self-measurement: 000067cc bytes -> sha256:489bfd0d9a2ac87fe725df1aabef5f45d4cc12d6ef9888d5d5122c651c55d96a
+boot measurement bound to this boot (console attestation; journal binding at Day 11)
+JOURNAL {"hash":"3c934a9bfc43e7307406cbd5b3074a39cf80b65e3f3f1702f5aa426de52f02a9","payload":{"capabilities":{},"goal":"boot the metal line","run_id":"metal"},"prev":"0000000000000000000000000000000000000000000000000000000000000000","seq":0,"ts":"2025-10-09T08:53:20+00:00","type":"run.started","v":1}
+JOURNAL {"hash":"89c8dff2b0eae1219a70c9744fa110cf03983f91d241f74ba305450a8e8cdf5f","payload":{"index":0,"response":{"answer":"metal chain live","kind":"final"},"run_id":"metal"},"prev":"3c934a9bfc43e7307406cbd5b3074a39cf80b65e3f3f1702f5aa426de52f02a9","seq":1,"ts":"2025-10-09T08:53:21+00:00","type":"model.turn","v":1}
+chain head after seq 1: 89c8dff2b0eae1219a70c9744fa110cf03983f91d241f74ba305450a8e8cdf5f
+DAY 2: PASS

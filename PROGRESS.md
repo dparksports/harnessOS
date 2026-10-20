@@ -1257,3 +1257,12 @@ bootloader** (ADR-0011's boot protocol, made flesh).
   Host cross-check: ELF LOAD extent 18,164 bytes (headers+align included)
   — the guest measures its live footprint, the host the file; both
   deterministic per image. Evidence: `docs/screenshots/day01-self-measurement.png`.
+
+- **Day 2**: the genesis record on metal. `journal.rs`: no-alloc canonical
+  JSON writer (sorted keys by construction, overflow = refuse), logical
+  clock via days-from-civil, record hashing per SPEC v1. Two chained
+  records stream on the witness console; `tools/metal_verify.py` runs
+  them through the FROZEN Python `verify_chain` — **cross-kernel
+  verification PASSES** (and caught a real Day-2 bug first: nested
+  response object emitted unsorted — the oracle working as designed).
+  Evidence: `docs/screenshots/day02-genesis-cross-verified.png`.
