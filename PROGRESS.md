@@ -1236,3 +1236,16 @@ hosted-first/native-where-physics-demands strategy.
   first non-POSIX acceptance run ever) and the suite unchanged for POSIX.
   Residual win32-only failures are teardown file-locking and the absent
   `requests` dep — documented in EDGE-EVALUATION §9.
+
+## H-series — the metal line (Day 0..14, witnessed first boot)
+
+Development rig: Windows 11 Home 26H2 (hypervisor present; QEMU user-scope
+via scoop, TCG emulation — no elevation, no reboot). Reference machine:
+`qemu-system-i386 -kernel` **direct kernel load — no firmware, no
+bootloader** (ADR-0011's boot protocol, made flesh).
+
+- **Day 0**: bare-metal crate (`metal/`, nightly, custom i686-unknown-none
+  target spec, rust-lld, multiboot header, 32-bit protected mode, 16550
+  serial witness console). First boot prints the day banner and exits via
+  isa-debug-exit (code 3 = success). Image: 1,796 bytes.
+  Evidence: `docs/screenshots/day00-first-serial-boot.png`.

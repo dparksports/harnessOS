@@ -1,0 +1,4 @@
+harnessOS metal — day 0
+loaded by QEMU direct kernel load: no firmware, no bootloader
+entry reached, serial COM1 live, stack 0x004037f0 (32 KiB .bss)
+DAY 0: PASS
