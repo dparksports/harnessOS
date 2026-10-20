@@ -12,7 +12,7 @@ SECTIONS
     *(.text .text.*)
   }
   .rodata : ALIGN(4K) { *(.rodata .rodata.*) }
-  .data   : ALIGN(4K) { *(.data .data.*) }
+  .data   : ALIGN(4K) { *(.data .data.*) *(.data.end_marker) }
   .bss    : ALIGN(4K) { *(.bss .bss.*) *(COMMON) }
   /DISCARD/ : { *(.eh_frame .note .comment) }
 }

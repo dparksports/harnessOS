@@ -1,0 +1,4 @@
+harnessOS metal — day 1
+sha256 self-test: PASS (FIPS 180-4 'abc' vector)
+self-measurement: 00004020 bytes -> sha256:c742f7ecf965a778d95cdfd0cf18f5e0b9f44bc9c790b226719de29cb9cc1d85
+DAY 1: PASS

@@ -1249,3 +1249,11 @@ bootloader** (ADR-0011's boot protocol, made flesh).
   serial witness console). First boot prints the day banner and exits via
   isa-debug-exit (code 3 = success). Image: 1,796 bytes.
   Evidence: `docs/screenshots/day00-first-serial-boot.png`.
+
+- **Day 1**: `sha256.rs` hand-rolled (zero deps — the hash IS the TCB),
+  FIPS 180-4 "abc" vector checked at every boot (fail = refuse to boot);
+  self-measurement of the loaded footprint (multiboot header address to
+  the end-of-data marker). Guest measurement: 16,648 bytes.
+  Host cross-check: ELF LOAD extent 18,164 bytes (headers+align included)
+  — the guest measures its live footprint, the host the file; both
+  deterministic per image. Evidence: `docs/screenshots/day01-self-measurement.png`.
