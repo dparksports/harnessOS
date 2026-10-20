@@ -1280,3 +1280,17 @@ bootloader** (ADR-0011's boot protocol, made flesh).
   Windows finding: QEMU stdio chardev delivers no INPUT on win32 — the
   TCP chardev is the dev-rig channel. Evidence:
   `docs/screenshots/day05-07-monitor-on-metal.png`.
+
+- **Days 8-10**: the power-cut drill on metal (`tools/powercut.py`).
+  Beat 1: QEMU KILLED hard mid-run (no shutdown path) — 4 records
+  survive in the serial journal. Beat 2: reboot; the host feeds every
+  surviving record back as PREFIX lines; the guest re-verifies each
+  with its own sha256 (envelope, seq, prev linkage) and restores run
+  state from the fed records (run.started, intent numbering) — the run
+  continues and finishes; fed+new = ONE chain of 8 records verified
+  under the frozen Python contract. Beat 3: one flipped byte in a fed
+  record → REFUSED at seq N, boot halted (exit 5). The untrusted-host
+  design is exercised, not asserted. Two real finds fixed on the way:
+  PREFIX buffer truncation (256B line buffer vs ~400B records) and
+  missing run-state restore from fed records.
+  Evidence: `docs/screenshots/day08-10-powercut-resume.png`.

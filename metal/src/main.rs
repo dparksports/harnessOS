@@ -192,7 +192,7 @@ fn render_reason(c: &mut journal::Canon, r: &monitor::Reason) {
 
 // --- input line reader -----------------------------------------------------
 
-fn read_line(buf: &mut [u8; 256]) -> usize {
+fn read_line(buf: &mut [u8; 1100]) -> usize {
     let mut n = 0;
     loop {
         let b = serial_getc();
@@ -224,14 +224,20 @@ fn verify_fed(line: &str, expect_seq: u32, expect_prev: &[u8; 64])
         return None;
     }
     let hash_hex = core::str::from_utf8(&bytes[9..73]).ok()?;
-    // our line shape: {"hash":"<64>","<body…>} — body starts at the '{'
-    // after the comma
-    let body_start = 74;
-    if bytes.get(body_start) != Some(&b'{') {
+    // our line shape: {"hash":"<64hex>","<body-minus-its-opening-brace>}
+    // indices: 9..73 hex, 73 '"', 74 ',', 75.. body without '{'
+    if bytes.get(73) != Some(&b'"') || bytes.get(74) != Some(&b',') {
         return None;
     }
+    if bytes.len() > 1098 {
+        return None;
+    }
+    let mut body = [0u8; 1024];
+    body[0] = b'{';
+    let blen = 1 + (bytes.len() - 75);
+    body[1..blen].copy_from_slice(&bytes[75..]);
     let mut h = sha256::Sha256::new();
-    h.update(&bytes[body_start..]);
+    h.update(&body[..blen]);
     let digest = h.finish();
     let mine = journal::digest_hex(&digest);
     if core::str::from_utf8(&mine).ok()? != hash_hex {
@@ -239,7 +245,7 @@ fn verify_fed(line: &str, expect_seq: u32, expect_prev: &[u8; 64])
     }
     let prev_marker = b"\"prev\":\"";
     let mut pos = None;
-    'outer: for i in body_start..bytes.len().saturating_sub(prev_marker.len()) {
+    'outer: for i in 75..bytes.len().saturating_sub(prev_marker.len()) {
         for (j, m) in prev_marker.iter().enumerate() {
             if bytes[i + j] != *m {
                 continue 'outer;
@@ -254,7 +260,7 @@ fn verify_fed(line: &str, expect_seq: u32, expect_prev: &[u8; 64])
     }
     let seq_marker = b"\"seq\":";
     let mut spos = None;
-    'outer2: for i in body_start..bytes.len().saturating_sub(seq_marker.len()) {
+    'outer2: for i in 75..bytes.len().saturating_sub(seq_marker.len()) {
         for (j, m) in seq_marker.iter().enumerate() {
             if bytes[i + j] != *m {
                 continue 'outer2;
@@ -309,7 +315,7 @@ pub extern "C" fn rust_main() -> ! {
     let mut chain = Chain::new();
     let mut started = false;
     let mut intent_n: u32 = 0;
-    let mut line = [0u8; 256];
+    let mut line = [0u8; 1100];
     println_metal!("READY");
 
     loop {
@@ -321,6 +327,14 @@ pub extern "C" fn rust_main() -> ! {
                 Some(new_prev) => {
                     chain.prev = new_prev;
                     chain.seq += 1;
+                    // restore run state from the fed record: a resumed
+                    // run's run.started and intent count ride the prefix
+                    if rec.contains("\"type\":\"run.started\"") {
+                        started = true;
+                    }
+                    if rec.contains("\"type\":\"intent.proposed\"") {
+                        intent_n += 1;
+                    }
                 }
                 None => {
                     print("REFUSED: fed record failed verification at seq ");
