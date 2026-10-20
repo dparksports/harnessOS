@@ -112,6 +112,10 @@ def main():
         print("--- metal console dump (first 800 chars) ---")
         print(text[:800])
         print("--- qemu exit code:", code, "---")
+        err = log_path + ".qemu-stderr"
+        if os.path.exists(err):
+            print("--- qemu stderr (first 500) ---")
+            print(open(err, errors="replace").read()[:500])
     if len(metal_lines) != len(mirror_lines):
         print("ORACLE: FAIL (record count)")
         return 1

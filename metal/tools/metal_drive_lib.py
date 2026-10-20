@@ -39,12 +39,15 @@ def drive(commands, log_path, kill_after_command=None, timeout=30):
     kill_after_command=N, kill QEMU hard right after the Nth command
     (1-based) — the power cut. Returns (qemu_exit_code_or_None, text)."""
     port = free_port()
+    qemu_err_path = log_path + ".qemu-stderr"
+    qemu_err = open(qemu_err_path, "w")
     proc = subprocess.Popen(
         [QEMU, "-kernel", IMAGE, "-m", "128", "-display", "none",
-         "-monitor", "none", "-no-reboot",
+         "-vga", "none", "-monitor", "none", "-no-reboot",
          "-serial", f"tcp:127.0.0.1:{port},server=on,wait=on",
          "-device", "isa-debug-exit,iobase=0x501"],
-        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        stdout=subprocess.DEVNULL, stderr=qemu_err)
+    qemu_err.close()
     out = b""
     try:
         sock = socket.create_connection(("127.0.0.1", port), timeout=10)
