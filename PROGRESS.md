@@ -1266,3 +1266,17 @@ bootloader** (ADR-0011's boot protocol, made flesh).
   verification PASSES** (and caught a real Day-2 bug first: nested
   response object emitted unsorted — the oracle working as designed).
   Evidence: `docs/screenshots/day02-genesis-cross-verified.png`.
+
+- **Days 5-7**: the monitor on metal. `monitor.rs` ports decide() for
+  run_command/write_file — pure, total, NO allocation, reason strings
+  BYTE-IDENTICAL to Python (asserted host-side: `REASON PARITY`). Intents
+  stream in over a TCP serial line (`tools/drive.py` — the untrusted
+  proposer lives outside the TCB); the four-record protocol journals
+  live: admit+effect for `echo` and `note.txt`, denials on the record
+  for `curl` (not in allow_commands) and `../escape.txt` (traversal).
+  12 records, `METAL VERIFY` passes under the frozen Python contract.
+  PREFIX re-verification (host-fed journals verified with our own sha256,
+  refusal on any mismatch) is in the image, exercised at Days 8-10.
+  Windows finding: QEMU stdio chardev delivers no INPUT on win32 — the
+  TCP chardev is the dev-rig channel. Evidence:
+  `docs/screenshots/day05-07-monitor-on-metal.png`.

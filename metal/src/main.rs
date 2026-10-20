@@ -1,10 +1,12 @@
 //! harnessOS metal — the Guard image (H-series milestones, ADR-0010/0011).
 //!
-//! Day 0: ELF32/multiboot image loaded by QEMU direct kernel load — no
-//! firmware, no bootloader, no BIOS services. Everything after the jump
-//! is ours. Serial 16550 (COM1) is the witness console.
-//! Day 1: SHA-256 (hand-rolled, FIPS-pinned) + self-measurement of the
-//! loaded image — Day 2 binds this measurement into the genesis record.
+//! Day 0: QEMU direct kernel load — no firmware, no bootloader.
+//! Day 1: SHA-256 (FIPS-pinned) + self-measurement.
+//! Day 2: genesis record; Python-contract cross-verification.
+//! Days 5-7: the monitor on metal — intents arrive over the serial line
+//! (the untrusted proposer lives OUTSIDE the TCB), decide() admits or
+//! denies, the four-record protocol journals to the chain, PREFIX feeds
+//! a prior journal back for resume (verified, never trusted).
 
 #![no_std]
 #![no_main]
@@ -13,10 +15,9 @@ use core::arch::{asm, global_asm};
 use core::panic::PanicInfo;
 
 mod journal;
+mod monitor;
 mod sha256;
 
-// QEMU's multiboot loader jumps here in 32-bit protected mode with flat
-// segments and no stack; we set our own, then enter Rust.
 global_asm!(
     ".section .text.entry
      .global _start
@@ -33,16 +34,10 @@ global_asm!(
      stack_top:"
 );
 
-// multiboot1 header: magic, flags(0), checksum — must sit in the first 8K
-// of the image and 4-byte aligned. The link script KEEP()'s it FIRST in
-// .text, so its address is the image base, wherever the linker puts it.
 #[link_section = ".multiboot_header"]
 #[used]
 static MULTIBOOT_HEADER: [u32; 3] = [0x1BAD_B002, 0x0, !0x1BAD_B002 + 1];
 
-// end-of-image marker: last byte of the loaded footprint (script-placed
-// at the close of .data) — with the header address it bounds what we
-// measure, without linker-script symbol quirks.
 global_asm!(
     ".section .data.end_marker
      .global IMAGE_END_MARKER
@@ -73,19 +68,24 @@ unsafe fn inb(port: u16) -> u8 {
 
 fn serial_init() {
     unsafe {
-        outb(COM1 + 1, 0x00); // no interrupts
-        outb(COM1 + 3, 0x80); // DLAB on
-        outb(COM1 + 0, 0x01); // divisor 1 -> 115200
         outb(COM1 + 1, 0x00);
-        outb(COM1 + 3, 0x03); // 8N1
-        outb(COM1 + 2, 0xC7); // FIFO
-        outb(COM1 + 4, 0x0B); // RTS/DSR
+        outb(COM1 + 3, 0x80);
+        outb(COM1 + 0, 0x01);
+        outb(COM1 + 1, 0x00);
+        outb(COM1 + 3, 0x03);
+        outb(COM1 + 2, 0xC7);
+        outb(COM1 + 4, 0x0B);
     }
 }
 
 fn serial_putc(c: u8) {
     while unsafe { inb(COM1 + 5) } & 0x20 == 0 {}
     unsafe { outb(COM1, c) };
+}
+
+fn serial_getc() -> u8 {
+    while unsafe { inb(COM1 + 5) } & 0x01 == 0 {}
+    unsafe { inb(COM1) }
 }
 
 pub fn print(s: &str) {
@@ -118,8 +118,7 @@ pub fn hex32(v: u32) -> [u8; 8] {
 pub fn print_hex(prefix: &str, v: u32) {
     print(prefix);
     let h = hex32(v);
-    let s = core::str::from_utf8(&h).unwrap_or("????????");
-    print(s);
+    print(core::str::from_utf8(&h).unwrap_or("????????"));
 }
 
 pub fn print_digest(prefix: &str, d: &[u32; 8]) {
@@ -130,80 +129,457 @@ pub fn print_digest(prefix: &str, d: &[u32; 8]) {
     print("\n");
 }
 
-/// isa-debug-exit: QEMU exits with (code << 1) | 1 — the host treats
-/// exit code 3 (our 1) as success. The witness console never has to be
-/// killed by hand.
-fn shutdown_qemu() {
-    unsafe { outb(0x501, 1) };
+fn shutdown_qemu(code: u8) {
+    unsafe { outb(0x501, code) };
 }
+
+// --- the run state --------------------------------------------------------
+
+const RUN_ID: &str = "metal";
+const BASE_SECS: u64 = 1_760_000_000;
+const ALLOW_COMMANDS: &[&str] = &["echo"];
+
+struct Chain {
+    seq: u32,
+    prev: [u8; 64],
+}
+
+impl Chain {
+    fn new() -> Self {
+        Chain { seq: 0, prev: *journal::GENESIS_PREV_BYTES }
+    }
+
+    /// Append a record; prints the JOURNAL line; updates prev/hash.
+    fn append<F: FnOnce(&mut journal::Canon)>(&mut self, rtype: &'static str,
+                                              emit: F) -> bool {
+        let rec = journal::Record {
+            seq: self.seq,
+            rtype,
+            prev: self.prev,
+            ts_secs: BASE_SECS + self.seq as u64,
+        };
+        let (line, n, digest) = rec.line(emit);
+        if n == 0 || n >= 1024 {
+            println_metal!("RECORD OVERFLOW — refusing to truncate");
+            return false;
+        }
+        print("JOURNAL ");
+        print(core::str::from_utf8(&line[..n]).unwrap_or("?"));
+        print("\n");
+        self.seq += 1;
+        self.prev = journal::digest_hex(&digest);
+        true
+    }
+}
+
+// --- reason / capability rendering (byte-identical to Python) ------------
+
+fn render_reason(c: &mut journal::Canon, r: &monitor::Reason) {
+    match r {
+        monitor::Reason::Static(s) => c.jstr(s),
+        monitor::Reason::ProgramInAllow(p) => {
+            c.raw("\"program '");
+            c.raw(p);
+            c.raw("' in allow_commands\"");
+        }
+        monitor::Reason::ProgramNotInAllow(p) => {
+            c.raw("\"program '");
+            c.raw(p);
+            c.raw("' not in allow_commands\"");
+        }
+    }
+}
+
+// --- input line reader -----------------------------------------------------
+
+fn read_line(buf: &mut [u8; 256]) -> usize {
+    let mut n = 0;
+    loop {
+        let b = serial_getc();
+        if b == b'\n' || b == b'\r' {
+            if n > 0 {
+                return n;
+            }
+            continue;
+        }
+        if b == 0 {
+            continue;
+        }
+        if n < buf.len() {
+            buf[n] = b;
+            n += 1;
+        }
+    }
+}
+
+// --- PREFIX re-verification: the host is never trusted --------------------
+
+/// Verify a fed record: envelope shape, seq order, prev linkage, hash —
+/// recomputed with our own sha256 over the fed bytes. Any mismatch
+/// refuses the resume.
+fn verify_fed(line: &str, expect_seq: u32, expect_prev: &[u8; 64])
+              -> Option<[u8; 64]> {
+    let bytes = line.as_bytes();
+    if bytes.len() < 80 || &bytes[..9] != b"{\"hash\":\"" {
+        return None;
+    }
+    let hash_hex = core::str::from_utf8(&bytes[9..73]).ok()?;
+    // our line shape: {"hash":"<64>","<body…>} — body starts at the '{'
+    // after the comma
+    let body_start = 74;
+    if bytes.get(body_start) != Some(&b'{') {
+        return None;
+    }
+    let mut h = sha256::Sha256::new();
+    h.update(&bytes[body_start..]);
+    let digest = h.finish();
+    let mine = journal::digest_hex(&digest);
+    if core::str::from_utf8(&mine).ok()? != hash_hex {
+        return None;
+    }
+    let prev_marker = b"\"prev\":\"";
+    let mut pos = None;
+    'outer: for i in body_start..bytes.len().saturating_sub(prev_marker.len()) {
+        for (j, m) in prev_marker.iter().enumerate() {
+            if bytes[i + j] != *m {
+                continue 'outer;
+            }
+        }
+        pos = Some(i + prev_marker.len());
+        break;
+    }
+    let p = pos?;
+    if bytes.get(p..p + 64) != Some(&expect_prev[..]) {
+        return None;
+    }
+    let seq_marker = b"\"seq\":";
+    let mut spos = None;
+    'outer2: for i in body_start..bytes.len().saturating_sub(seq_marker.len()) {
+        for (j, m) in seq_marker.iter().enumerate() {
+            if bytes[i + j] != *m {
+                continue 'outer2;
+            }
+        }
+        spos = Some(i + seq_marker.len());
+        break;
+    }
+    let sp = spos?;
+    let mut val: u32 = 0;
+    let mut any = false;
+    for &b in bytes.get(sp..).unwrap_or(&[]) {
+        if b.is_ascii_digit() {
+            val = val.wrapping_mul(10).wrapping_add((b - b'0') as u32);
+            any = true;
+        } else {
+            break;
+        }
+    }
+    if !any || val != expect_seq {
+        return None;
+    }
+    let mut out = [0u8; 64];
+    out.copy_from_slice(hash_hex.as_bytes());
+    Some(out)
+}
+
+// --- the run loop ----------------------------------------------------------
 
 #[no_mangle]
 pub extern "C" fn rust_main() -> ! {
     serial_init();
-    println_metal!("harnessOS metal — day 1");
-    // the hash function is TCB: prove it against FIPS 180-4 before use
+    println_metal!("harnessOS metal — days 5-7: the monitor on metal");
     let abc = sha256::sha256(b"abc");
-    if abc == sha256::ABC_DIGEST {
-        println_metal!("sha256 self-test: PASS (FIPS 180-4 'abc' vector)");
-    } else {
-        print("sha256 self-test: FAIL got ");
-        print_digest("", &abc);
-        println_metal!(" — refusing to boot an untrustworthy chain");
-        shutdown_qemu();
+    if abc != sha256::ABC_DIGEST {
+        println_metal!("sha256 self-test: FAIL — refusing to boot");
+        shutdown_qemu(2);
         loop {}
     }
-    // self-measurement: hash the loaded image footprint (text+rodata+data;
-    // .bss is runtime state, not image). Day 2 binds this into genesis.
+    println_metal!("sha256 self-test: PASS");
     let start = core::ptr::addr_of!(MULTIBOOT_HEADER) as *const u8;
     let end = unsafe { core::ptr::addr_of!(IMAGE_END_MARKER) as *const u8 };
     let image = unsafe {
         core::slice::from_raw_parts(start, end as usize - start as usize)
     };
     let measurement = sha256::sha256(image);
-    let bytes = (end as usize - start as usize) as u32;
     print("self-measurement: ");
-    print_hex("", bytes);
+    print_hex("", (end as usize - start as usize) as u32);
     print(" bytes -> sha256:");
     print_digest("", &measurement);
-    // Day 2: the genesis record — the chain is born, measurement
-    // attested on the console beside it
-    println_metal!("boot measurement bound to this boot (console attestation; journal binding at Day 11)");
-    let base: u64 = 1_760_000_000; // the metal line's logical epoch
-    let mut prev: [u8; 64] = *journal::GENESIS_PREV_BYTES;
 
-    // seq 0: run.started — payload keys sorted: capabilities, goal, run_id
-    let r0 = journal::Record { seq: 0, rtype: "run.started", prev, ts_secs: base };
-    let (line0, n0, d0) = r0.line(|c| {
-        c.raw("{\"capabilities\":{},\"goal\":");
-        c.jstr("boot the metal line");
-        c.raw(",\"run_id\":\"metal\"}");
-    });
-    print("JOURNAL ");
-    print(core::str::from_utf8(&line0[..n0]).unwrap_or("?"));
-    print("
-");
-    prev = journal::digest_hex(&d0);
+    let mut chain = Chain::new();
+    let mut started = false;
+    let mut intent_n: u32 = 0;
+    let mut line = [0u8; 256];
+    println_metal!("READY");
 
-    // seq 1: model.turn — proves the prev-chain links
-    let r1 = journal::Record { seq: 1, rtype: "model.turn", prev, ts_secs: base + 1 };
-    let (line1, n1, d1) = r1.line(|c| {
-        c.raw("{\"index\":0,\"response\":{\"answer\":");
-        c.jstr("metal chain live");
-        c.raw(",\"kind\":\"final\"},\"run_id\":\"metal\"}");
-    });
-    print("JOURNAL ");
-    print(core::str::from_utf8(&line1[..n1]).unwrap_or("?"));
-    print("
-");
-    print("chain head after seq 1: ");
-    let hx = journal::digest_hex(&d1);
-    print(core::str::from_utf8(&hx).unwrap_or("?"));
-    print("
-");
-    println_metal!("DAY 2: PASS");
-    shutdown_qemu();
     loop {
-        unsafe { asm!("hlt") }
+        let n = read_line(&mut line);
+        let cmd = core::str::from_utf8(&line[..n]).unwrap_or("");
+        if cmd.starts_with("PREFIX ") {
+            let rec = &cmd[7..];
+            match verify_fed(rec, chain.seq, &chain.prev) {
+                Some(new_prev) => {
+                    chain.prev = new_prev;
+                    chain.seq += 1;
+                }
+                None => {
+                    print("REFUSED: fed record failed verification at seq ");
+                    print_hex("", chain.seq);
+                    println_metal!(" — the host is not trusted; halting");
+                    shutdown_qemu(2);
+                    loop {}
+                }
+            }
+            continue;
+        }
+        if cmd == "BEGIN" && !started {
+            let ok = chain.append("run.started", |c| {
+                c.raw("{\"capabilities\":{}");
+                c.raw(",\"goal\":\"witness the monitor on metal\"");
+                c.raw(",\"run_id\":\"");
+                c.raw(RUN_ID);
+                c.raw("\"}");
+            });
+            if !ok {
+                break;
+            }
+            started = true;
+            continue;
+        }
+        if !started {
+            println_metal!("EXPECTED BEGIN first");
+            continue;
+        }
+        if let Some(rest) = cmd.strip_prefix("INTENT run_command ") {
+            intent_n += 1;
+            let id = fmt_intent_id(intent_n);
+            let mut argv: [&str; 8] = [""; 8];
+            let mut argc = 0;
+            for word in rest.split(' ') {
+                if !word.is_empty() && argc < 8 {
+                    argv[argc] = word;
+                    argc += 1;
+                }
+            }
+            run_command_turn(&mut chain, &id, &argv[..argc]);
+            continue;
+        }
+        if let Some(rest) = cmd.strip_prefix("INTENT write_file ") {
+            intent_n += 1;
+            let id = fmt_intent_id(intent_n);
+            write_file_turn(&mut chain, &id, rest);
+            continue;
+        }
+        if let Some(answer) = cmd.strip_prefix("FINAL ") {
+            let ok = chain.append("run.finished", |c| {
+                c.raw("{\"answer\":");
+                c.jstr(answer);
+                c.raw(",\"run_id\":\"");
+                c.raw(RUN_ID);
+                c.raw("\"}");
+            });
+            if !ok {
+                break;
+            }
+            print("run finished — chain verified on metal, ");
+            print_hex("", chain.seq);
+            println_metal!(" records");
+            println_metal!("DAYS 5-7: PASS");
+            shutdown_qemu(1);
+            loop {}
+        }
+        println_metal!("UNKNOWN COMMAND");
+    }
+    shutdown_qemu(2);
+    loop {}
+}
+
+fn fmt_intent_id(n: u32) -> [u8; 16] {
+    let mut out = [0u8; 16];
+    let mut buf = [0u8; 10];
+    let mut i = 0;
+    let mut x = n;
+    loop {
+        buf[i] = b'0' + (x % 10) as u8;
+        x /= 10;
+        i += 1;
+        if x == 0 {
+            break;
+        }
+    }
+    let mut pos = 0;
+    for &b in b"intent-".iter() {
+        out[pos] = b;
+        pos += 1;
+    }
+    while i > 0 {
+        i -= 1;
+        out[pos] = buf[i];
+        pos += 1;
+    }
+    out[pos] = 0;
+    out
+}
+
+fn id_str(id: &[u8; 16]) -> &str {
+    let end = id.iter().position(|&b| b == 0).unwrap_or(16);
+    core::str::from_utf8(&id[..end]).unwrap_or("intent-?")
+}
+
+fn run_command_turn(chain: &mut Chain, id: &[u8; 16], words: &[&str]) {
+    let ok = chain.append("intent.proposed", |c| {
+        c.raw("{\"intent\":{\"argv\":[");
+        for (i, w) in words.iter().enumerate() {
+            if i > 0 {
+                c.raw(",");
+            }
+            c.jstr(w);
+        }
+        c.raw("],\"kind\":\"run_command\"},\"intent_id\":\"");
+        c.raw(id_str(id));
+        c.raw("\",\"run_id\":\"");
+        c.raw(RUN_ID);
+        c.raw("\"}");
+    });
+    if !ok {
+        return;
+    }
+    let v = monitor::decide_run_command(words, ALLOW_COMMANDS);
+    match v.decision {
+        monitor::Decision::Admit => {
+            let prog = match v.capability {
+                monitor::Capability::Command(p) => p,
+                _ => "",
+            };
+            let ok = chain.append("intent.admitted", |c| {
+                c.raw("{\"capability\":\"command:");
+                c.raw(prog);
+                c.raw("\",\"intent_id\":\"");
+                c.raw(id_str(id));
+                c.raw("\",\"reason\":");
+                render_reason(c, &v.reason);
+                c.raw(",\"run_id\":\"");
+                c.raw(RUN_ID);
+                c.raw("\"}");
+            });
+            if !ok {
+                return;
+            }
+            let payload_len: u32 = words.iter().map(|w| w.len() as u32 + 1).sum();
+            let ok = chain.append("effect.executed", |c| {
+                c.raw("{\"intent_id\":\"");
+                c.raw(id_str(id));
+                c.raw("\",\"receipt\":{\"bytes\":");
+                c.u32(payload_len);
+                c.raw(",\"kind\":\"write_console\"},\"run_id\":\"");
+                c.raw(RUN_ID);
+                c.raw("\"}");
+            });
+            if ok {
+                print("EFFECT  admitted+executed: ");
+                print(id_str(id));
+                print(" (");
+                print(prog);
+                println_metal!(" wrote the console — receipt journaled");
+            }
+        }
+        monitor::Decision::Deny => {
+            let ok = chain.append("intent.denied", |c| {
+                c.raw("{\"intent_id\":\"");
+                c.raw(id_str(id));
+                c.raw("\",\"reason\":");
+                render_reason(c, &v.reason);
+                c.raw(",\"run_id\":\"");
+                c.raw(RUN_ID);
+                c.raw("\"}");
+            });
+            if ok {
+                print("DENIED  ");
+                print(id_str(id));
+                print(": ");
+                match &v.reason {
+                    monitor::Reason::Static(s) => print(s),
+                    monitor::Reason::ProgramInAllow(p) => {
+                        print("program '");
+                        print(p);
+                        print("' in allow_commands");
+                    }
+                    monitor::Reason::ProgramNotInAllow(p) => {
+                        print("program '");
+                        print(p);
+                        print("' not in allow_commands");
+                    }
+                }
+                println_metal!(" — on the record");
+            }
+        }
+    }
+}
+
+fn write_file_turn(chain: &mut Chain, id: &[u8; 16], path: &str) {
+    let ok = chain.append("intent.proposed", |c| {
+        c.raw("{\"intent\":{\"kind\":\"write_file\",\"path\":");
+        c.jstr(path);
+        c.raw("},\"intent_id\":\"");
+        c.raw(id_str(id));
+        c.raw("\",\"run_id\":\"");
+        c.raw(RUN_ID);
+        c.raw("\"}");
+    });
+    if !ok {
+        return;
+    }
+    let v = monitor::decide_write_file(path);
+    match v.decision {
+        monitor::Decision::Admit => {
+            let ok = chain.append("intent.admitted", |c| {
+                c.raw("{\"capability\":\"workspace-root\",\"intent_id\":\"");
+                c.raw(id_str(id));
+                c.raw("\",\"reason\":");
+                render_reason(c, &v.reason);
+                c.raw(",\"run_id\":\"");
+                c.raw(RUN_ID);
+                c.raw("\"}");
+            });
+            if !ok {
+                return;
+            }
+            let bytes = path.len() as u32;
+            let ok = chain.append("effect.executed", |c| {
+                c.raw("{\"intent_id\":\"");
+                c.raw(id_str(id));
+                c.raw("\",\"receipt\":{\"bytes\":");
+                c.u32(bytes);
+                c.raw(",\"kind\":\"write_console\"},\"run_id\":\"");
+                c.raw(RUN_ID);
+                c.raw("\"}");
+            });
+            if ok {
+                print("EFFECT  admitted+executed: ");
+                print(id_str(id));
+                println_metal!(" (write_file) — receipt journaled");
+            }
+        }
+        monitor::Decision::Deny => {
+            let ok = chain.append("intent.denied", |c| {
+                c.raw("{\"intent_id\":\"");
+                c.raw(id_str(id));
+                c.raw("\",\"reason\":");
+                render_reason(c, &v.reason);
+                c.raw(",\"run_id\":\"");
+                c.raw(RUN_ID);
+                c.raw("\"}");
+            });
+            if ok {
+                print("DENIED  ");
+                print(id_str(id));
+                print(": ");
+                if let monitor::Reason::Static(s) = &v.reason {
+                    print(s);
+                }
+                println_metal!(" — on the record");
+            }
+        }
     }
 }
 
@@ -212,6 +588,6 @@ fn panic(info: &PanicInfo) -> ! {
     print("PANIC: ");
     print(info.location().map(|l| l.file()).unwrap_or("?"));
     println_metal!(" — halted");
-    shutdown_qemu();
+    shutdown_qemu(2);
     loop {}
 }
