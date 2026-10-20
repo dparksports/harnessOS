@@ -1305,3 +1305,9 @@ bootloader** (ADR-0011's boot protocol, made flesh).
   finds fixed on the way: serial CRLF in raw-log comparisons, and the
   mirror journal resuming across runs. Evidence:
   `docs/screenshots/day11-12-byte-diff-oracle.png`.
+
+- **Day 13**: the witness renderer (`metal/tools/witness.py`) — a
+  captured run re-rendered for spectators: every record with its chain
+  position, plain-language narration for admissions, denials, effects.
+  ANSI on a terminal, plain when piped — streams and transcripts stay
+  clean. Evidence: `docs/screenshots/day13-witness-renderer.png`.
