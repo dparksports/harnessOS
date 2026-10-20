@@ -347,6 +347,44 @@ The OS meets the edge, as protocol (SPEC v3, additive; ADR-0009):
   kernel finds fixed on the way); `python demo/edge_demo.py` is
   host-agnostic evidence.
 
+## H-series — the metal line (Day 0–14): a witnessed first boot
+
+A second implementation of the frozen SPEC grew on this repo in fourteen
+witnessed days, developed and proven on a Windows 11 Home 26H2 rig with
+QEMU (TCG) as the reference machine — **no firmware, no bootloader**
+(ADR-0010/0011's boot protocol, made flesh):
+
+- **Day 0** — a 7 KB ELF32 Rust image boots by QEMU direct kernel load;
+  the 16550 serial line is the witness console.
+- **Day 1** — hand-rolled SHA-256 (the hash IS the TCB; zero
+  dependencies), FIPS-pinned at every boot; the kernel measures its own
+  loaded footprint.
+- **Day 2** — genesis on metal; `tools/metal_verify.py` feeds
+  metal-written records to the frozen Python `verify_chain`. PASS — and
+  it caught a real unsorted-nested-key bug on its first run.
+- **Days 5–7** — the monitor on metal: pure, total, no-alloc `decide()`;
+  intents arrive over a TCP serial line (the untrusted proposer lives
+  outside the TCB); the four-record protocol journals live, denials on
+  the record with reason strings byte-identical to Python (asserted).
+- **Days 8–10** — the power-cut drill: QEMU killed hard mid-run; the
+  surviving journal is fed back as PREFIX records and re-verified on
+  metal with its own sha256; the run resumes and finishes — fed+new form
+  ONE chain under the Python contract. A flipped byte in a fed record:
+  REFUSED, halt.
+- **Days 11–12** — **the byte-diff oracle**: the same canned scenario
+  through both kernels produces **byte-identical journals** (12
+  records). Two implementations, one contract, proved.
+- **Day 13** — the witness renderer: captured runs re-narrated for
+  spectators (`metal/tools/witness.py`).
+- **Day 14** — CI: ubuntu runs the full suite + the oracle + the drill
+  in QEMU; windows runs the M51 tests + the metal build. Screenshots of
+  every day: `docs/screenshots/day*.png`.
+
+Re-scope, recorded honestly: the dev rig's journal persistence is the
+serial line itself (host-captured); the virtio-blk driver remains on
+the G2 ladder — nothing in the protocol depends on it, and the
+power-cut drills cut the real durable medium.
+
 ## Roadmap
 
 ![Roadmap](docs/roadmap.svg)

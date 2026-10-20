@@ -1311,3 +1311,12 @@ bootloader** (ADR-0011's boot protocol, made flesh).
   position, plain-language narration for admissions, denials, effects.
   ANSI on a terminal, plain when piped — streams and transcripts stay
   clean. Evidence: `docs/screenshots/day13-witness-renderer.png`.
+
+- **Day 14**: CI (`.github/workflows/metal.yml`) — ubuntu: full Python
+  suite + metal build + **the byte-diff oracle in QEMU** + the
+  power-cut drill, on every push; windows: M51 portability tests +
+  metal build. README gains the H-series section. **Re-scope recorded**:
+  dev-rig persistence is the serial journal; virtio-blk stays on the G2
+  ladder. H-series close-out: 14/14 days witnessed, screenshotted,
+  committed; the frozen contract now has two provably-identical
+  implementations — one in Python, one on metal.

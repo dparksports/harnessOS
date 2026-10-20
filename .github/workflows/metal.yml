@@ -1,0 +1,56 @@
+name: metal
+
+# Day 14 — the two-OS gate: the suite stays green on POSIX, the M51
+# tests + metal build run on Windows, and the byte-diff oracle (metal
+# journal vs frozen Python kernel, in QEMU) runs on every push.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  posix-suite-and-oracle:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Full Python test suite
+        run: python -m unittest discover -s test
+      - name: Install Rust nightly + QEMU
+        run: |
+          rustup toolchain install nightly --profile minimal --component rust-src
+          sudo apt-get update && sudo apt-get install -y qemu-system-x86
+      - name: Build the metal image
+        working-directory: metal
+        run: |
+          rustup override set nightly
+          cargo build --release
+      - name: Byte-diff oracle (QEMU boot + journal comparison)
+        env:
+          QEMU_PATH_OVERRIDE: /usr/bin/qemu-system-i386
+        run: python tools/oracle.py
+      - name: Power-cut drill
+        run: python metal/tools/powercut.py
+
+  windows-tests-and-build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: M51 edge tests (the portability gate)
+        run: python -m unittest test_m51_edge test_ledger
+        working-directory: test
+      - name: Install Rust nightly
+        run: rustup toolchain install nightly --profile minimal --component rust-src
+      - name: Build the metal image
+        working-directory: metal
+        run: |
+          rustup override set nightly
+          cargo build --release
+      - name: Cross-verify Day-2 sample (no QEMU needed)
+        run: python tools/metal_verify.py metal/day2-boot.log

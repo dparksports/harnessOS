@@ -8,8 +8,9 @@ import subprocess
 import time
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-QEMU = os.path.join(os.path.expanduser("~"), "scoop", "apps", "qemu",
-                    "current", "qemu-system-i386.exe")
+QEMU = os.environ.get("QEMU_PATH_OVERRIDE") or os.path.join(
+    os.path.expanduser("~"), "scoop", "apps", "qemu", "current",
+    "qemu-system-i386.exe")
 IMAGE = os.path.join(REPO, "metal", "target", "i686-unknown-none",
                      "release", "harnessos-metal")
 
