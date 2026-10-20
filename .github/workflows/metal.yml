@@ -17,6 +17,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - name: Install pinned deps (requests, numpy — trainer/verifier)
+        run: python -m pip install requests==2.32.3 numpy
       - name: Full Python test suite
         run: python -m unittest discover -s test
       - name: Install Rust nightly + QEMU
@@ -42,6 +44,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - name: Install pinned deps
+        run: python -m pip install requests==2.32.3 numpy
       - name: M51 edge tests (the portability gate)
         run: python -m unittest test_m51_edge test_ledger
         working-directory: test
