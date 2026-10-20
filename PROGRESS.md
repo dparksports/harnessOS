@@ -1294,3 +1294,14 @@ bootloader** (ADR-0011's boot protocol, made flesh).
   PREFIX buffer truncation (256B line buffer vs ~400B records) and
   missing run-state restore from fed records.
   Evidence: `docs/screenshots/day08-10-powercut-resume.png`.
+
+- **Days 11-12**: the byte-diff oracle (`tools/oracle.py`). The metal
+  image runs the canned scenario on QEMU; a Python mirror drives the
+  FROZEN kernel (`ledger.py` + `monitor.py`) through the identical
+  scenario, decision for decision, receipt for receipt. Result:
+  **ORACLE: PASS — 12 records BYTE-IDENTICAL, chain verified.** Two
+  implementations, one contract, proved — the determinism rule turned
+  into the porting oracle, exactly as ADR-0011 promised. Two harness
+  finds fixed on the way: serial CRLF in raw-log comparisons, and the
+  mirror journal resuming across runs. Evidence:
+  `docs/screenshots/day11-12-byte-diff-oracle.png`.
