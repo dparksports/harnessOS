@@ -1337,3 +1337,21 @@ bootloader** (ADR-0011's boot protocol, made flesh).
   M11 prompts renamed (`:` → `_`): windows checkouts cannot materialize
   them. 14/14 days witnessed — the frozen contract has two provably
   byte-identical implementations, one in Python, one on metal.
+
+- **Day 15 (live-agent line)**: the proposer daemon
+  (`metal/tools/live_agent.py`) — the agent brain as an untrusted process
+  OUTSIDE the metal TCB, feeding intents over the serial line. Rehearsal
+  (canned brain) passes the full staged session: effect → denial on the
+  record → **hard power-cut → 6 records fed back and re-verified on
+  metal → resumed run finishes**, 10 records, chain OK, witness
+  rendered. Live mode is wired to the OpenAI-compatible seam
+  (`--live`, key in gitignored `.env.local`, never committed/journaled)
+  — **blocked only on account balance** (provider 1113): the key is
+  valid, every model 429s until recharge. Python-kernel live driver
+  (`tools/live_python_demo.py`) is likewise one command post-recharge.
+  Real finds fixed in the daemon: serial-CR in fed records (the
+  guest's own hash check caught it — as designed), send-then-sleep
+  racing QEMU's exit (bytes lost to the reset), the genesis record
+  riding BEGIN's delta, and the torn-tail rule (drop only deltas not
+  ending in newline). Evidence:
+  `docs/screenshots/day15-live-agent-session.png`.

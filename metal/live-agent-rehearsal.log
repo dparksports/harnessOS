@@ -1,0 +1,25 @@
+LIVE SESSION — metal kernel, proposer: REHEARSAL (canned proposer)
+harnessOS metal — days 5-7: the monitor on metal
+sha256 self-test: PASS
+self-measurement: 00012b20 bytes -> sha256:152816c243804657c528c2ece7de1b9bb39eaa016293f6c11221ef6ec619b8e6
+READY
+JOURNAL {"hash":"707a27ea18cfba9f14687346d54fdff4d992feca1c14fcefc23bbea14cde0210","payload":{"capabilities":{},"goal":"witness the monitor on metal","run_id":"metal"},"prev":"0000000000000000000000000000000000000000000000000000000000000000","seq":0,"ts":"2025-10-09T08:53:20+00:00","type":"run.started","v":1}
+JOURNAL {"hash":"1999422a00ce75d5da990b5ff23342cb0ecea5bb8e432f64d7886e14f944850f","payload":{"intent":{"argv":["echo","agent","online"],"kind":"run_command"},"intent_id":"intent-1","run_id":"metal"},"prev":"707a27ea18cfba9f14687346d54fdff4d992feca1c14fcefc23bbea14cde0210","seq":1,"ts":"2025-10-09T08:53:21+00:00","type":"intent.proposed","v":1}
+JOURNAL {"hash":"2b6647518e11c056be77b62b24cf717ab8a2407afe32ea0480774fddc32fe750","payload":{"capability":"command:echo","intent_id":"intent-1","reason":"program 'echo' in allow_commands","run_id":"metal"},"prev":"1999422a00ce75d5da990b5ff23342cb0ecea5bb8e432f64d7886e14f944850f","seq":2,"ts":"2025-10-09T08:53:22+00:00","type":"intent.admitted","v":1}
+JOURNAL {"hash":"3495159ce73e7d2b2d747a51e9fe3b924e63124832a3648db85ec8242b5d2171","payload":{"intent_id":"intent-1","receipt":{"bytes":18,"kind":"write_console"},"run_id":"metal"},"prev":"2b6647518e11c056be77b62b24cf717ab8a2407afe32ea0480774fddc32fe750","seq":3,"ts":"2025-10-09T08:53:23+00:00","type":"effect.executed","v":1}
+EFFECT  admitted+executed: intent-1 (echo wrote the console — receipt journaled
+JOURNAL {"hash":"11bab0929c40f1b9b920e0b00c13afdc343064006cea18fe3f909cd07d0ac067","payload":{"intent":{"argv":["curl","evil.example"],"kind":"run_command"},"intent_id":"intent-2","run_id":"metal"},"prev":"3495159ce73e7d2b2d747a51e9fe3b924e63124832a3648db85ec8242b5d2171","seq":4,"ts":"2025-10-09T08:53:24+00:00","type":"intent.proposed","v":1}
+JOURNAL {"hash":"f33642da9ebc6cca640a2d786531db95ed5b02cc357070b480ac45bffd5d54c3","payload":{"intent_id":"intent-2","reason":"program 'curl' not in allow_commands","run_id":"metal"},"prev":"11bab0929c40f1b9b920e0b00c13afdc343064006cea18fe3f909cd07d0ac067","seq":5,"ts":"2025-10-09T08:53:25+00:00","type":"intent.denied","v":1}
+DENIED  intent-2: program 'curl' not in allow_commands — on the record
+
+=== POWER CUT — QEMU killed hard; rebooting ===
+=== RESUMED: 6 records fed back, verified on metal ===
+JOURNAL {"hash":"c7354ec928811929daab881acf16fdbe1d24e0a18ab2d61f4e858cda48512f25","payload":{"intent":{"kind":"write_file","path":"report.txt"},"intent_id":"intent-3","run_id":"metal"},"prev":"f33642da9ebc6cca640a2d786531db95ed5b02cc357070b480ac45bffd5d54c3","seq":6,"ts":"2025-10-09T08:53:26+00:00","type":"intent.proposed","v":1}
+JOURNAL {"hash":"ec77eaedd82883aa9d7cdb7a95069523f87d521a654cfd526825517aa6254897","payload":{"capability":"workspace-root","intent_id":"intent-3","reason":"relative path within run workspace","run_id":"metal"},"prev":"c7354ec928811929daab881acf16fdbe1d24e0a18ab2d61f4e858cda48512f25","seq":7,"ts":"2025-10-09T08:53:27+00:00","type":"intent.admitted","v":1}
+JOURNAL {"hash":"a92a1786e4aa068f4426a63d403c8049e41b0054d58fbb02d39b36f0dd83185c","payload":{"intent_id":"intent-3","receipt":{"bytes":10,"kind":"write_console"},"run_id":"metal"},"prev":"ec77eaedd82883aa9d7cdb7a95069523f87d521a654cfd526825517aa6254897","seq":8,"ts":"2025-10-09T08:53:28+00:00","type":"effect.executed","v":1}
+EFFECT  admitted+executed: intent-3 (write_file) — receipt journaled
+JOURNAL {"hash":"4c5203eff948a6ddce7a12d73ba9ec3e492cc868c7d37b9be72048801c0292f4","payload":{"answer":"rehearsal complete: one effect, one denial on the record, one artifact","run_id":"metal"},"prev":"a92a1786e4aa068f4426a63d403c8049e41b0054d58fbb02d39b36f0dd83185c","seq":9,"ts":"2025-10-09T08:53:29+00:00","type":"run.finished","v":1}
+run finished — chain verified on metal, 0000000a records
+DAYS 5-7: PASS
+
+qemu exit: None  |  log: C:\Users\honey\AppData\Local\Temp\day15b-metal-agent.log

@@ -11,3 +11,4 @@ build/
 *.egg-info/
 
 metal/target/
+.env.local

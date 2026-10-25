@@ -1,0 +1,5 @@
+LIVE SESSION — model glm-5.3, caps: workspace reads/writes only, budget 12 turns / 6k tokens
+outcome: failed
+journal: 1 records, chain OK — {'run.started': 1}
+tokens metered: 0
+LIVE AGENT RUN (PYTHON KERNEL): FAIL
