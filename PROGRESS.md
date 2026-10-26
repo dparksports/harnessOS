@@ -1355,3 +1355,24 @@ bootloader** (ADR-0011's boot protocol, made flesh).
   riding BEGIN's delta, and the torn-tail rule (drop only deltas not
   ending in newline). Evidence:
   `docs/screenshots/day15-live-agent-session.png`.
+
+- **Day 15 close-out — the LIVE agent runs**: coding-plan API key
+  (gitignored `.env.local`, scrubbed) driving glm-5.3 through the frozen
+  seam. **Python kernel: PASS** — autonomous run reads two notes, writes
+  an accurate summary.txt (15 records, 2810 tokens metered, chain OK).
+  **Metal kernel: PASS** — the live model drives the bare-metal image
+  over the serial line (11 records, chain verified on metal); **with
+  the power-cut beat: PASS** — killed hard mid-run, torn record visible
+  in the log, 7 records fed back and re-verified on metal, run resumes
+  and finishes. The kernel changed by zero instructions.
+- **Kernel find (live-agent proven)**: `context.py` [RESULTS] rendered
+  read/fetch receipts as byte-count handles, discarding the inline
+  content the pass-by-reference rule puts there — the agent, blind to
+  what it read, REFUSED TO FABRICATE a summary ("I cannot truthfully
+  complete this task") — correct behavior over a context bug, caught by
+  a live model on its first session. Fixed: inline content (≤400
+  chars/line) now rides the [RESULTS] line; the byte budget still
+  governs. metal_verify + witness learned torn-tail grace (the cut
+  record is evidence, not an error).
+  Evidence: `docs/screenshots/day15-live-python-agent.png`,
+  `docs/screenshots/day15-live-metal-agent-crash.png`.

@@ -54,7 +54,13 @@ def render(log_path):
         elif line.startswith(("run finished", "DAYS", "POWER-CUT")):
             out.append(c("admit", line))
         elif line.startswith("JOURNAL "):
-            rec = json.loads(line[len("JOURNAL "):])
+            try:
+                rec = json.loads(line[len("JOURNAL "):].rstrip("\r"))
+            except json.JSONDecodeError:
+                out.append(c("deny", "  ⚡ torn record — the power cut "
+                                     "landed mid-print; this line is the "
+                                     "moment of the cut, preserved"))
+                continue
             rtype = rec["type"]
             head = rec["hash"][:12]
             kind = ("deny" if rtype == "intent.denied" else

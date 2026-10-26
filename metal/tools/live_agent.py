@@ -37,11 +37,15 @@ class MetalSession:
              "-serial", f"tcp:127.0.0.1:{self.port},server=on,wait=on",
              "-device", "isa-debug-exit,iobase=0x501"],
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        self.sock = socket.create_connection(("127.0.0.1", self.port),
-                                             timeout=15)
-        self.buf = b""
-        while b"READY" not in self.buf:
-            self.buf += self.sock.recv(4096)
+        try:
+            self.sock = socket.create_connection(("127.0.0.1", self.port),
+                                                 timeout=15)
+            self.buf = b""
+            while b"READY" not in self.buf:
+                self.buf += self.sock.recv(4096)
+        except Exception:
+            self.kill()  # never leak a waiting QEMU
+            raise
 
     def send(self, line: str) -> str:
         # recv continuously: the kernel replies immediately, and the
@@ -112,6 +116,8 @@ def model_proposer_factory():
     env = dict(l.strip().split("=", 1) for l in
                open(os.path.join(REPO, ".env.local")) if "=" in l)
     os.environ.update(env)
+    import sys as _sys
+    _sys.path.insert(0, os.path.join(REPO, "src"))
     from model import OpenAICompatModel
     m = OpenAICompatModel(env["HARNESSOS_MODEL_BASE_URL"],
                           env["HARNESSOS_MODEL_API_KEY"],

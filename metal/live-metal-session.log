@@ -1,0 +1,26 @@
+LIVE SESSION — metal kernel, proposer: LIVE (glm-5.3 via .env.local)
+harnessOS metal — days 5-7: the monitor on metal
+sha256 self-test: PASS
+self-measurement: 00012b20 bytes -> sha256:152816c243804657c528c2ece7de1b9bb39eaa016293f6c11221ef6ec619b8e6
+READY
+JOURNAL {"hash":"707a27ea18cfba9f14687346d54fdff4d992feca1c14fcefc23bbea14cde0210","payload":{"capabilities":{},"goal":"witness the monitor on metal","run_id":"metal"},"prev":"0000000000000000000000000000000000000000000000000000000000000000","seq":0,"ts":"2025-10-09T08:53:20+00:00","type":"run.started","v":1}
+JOURNAL {"hash":"ebeeba3e29273554e3e2f9556f227284d725659fc30984e3d0891a60308f1ecc","payload":{"intent":{"argv":["echo","Hello!","I","am","the","harnessOS","agent.","Note:"],"kind":"run_command"},"intent_id":"intent-1","run_id":"metal"},"prev":"707a27ea18cfba9f14687346d54fdff4d992feca1c14fcefc23bbea14cde0210","seq":1,"ts":"2025-10-09T08:53:21+00:00","type":"intent.proposed","v":1}
+JOURNAL {"hash":"802328ae11398c677090b70857630daae101aa15629a44e65d15fc47e3d7c031","payload":{"capability":"command:echo","intent_id":"intent-1","reason":"program 'echo' in allow_commands","run_id":"metal"},"prev":"ebeeba3e29273554e3e2f9556f227284d725659fc30984e3d0891a60308f1ecc","seq":2,"ts":"2025-10-09T08:53:22+00:00","type":"intent.admitted","v":1}
+JOURNAL {"hash":"517d0c013c5833f6cdc88c842258664eaf3e10f9b04dee99b87730a3fcc89b0e","payload":{"intent_id":"intent-1","receipt":{"bytes":44,"kind":"write_console"},"run_id":"metal"},"prev":"802328ae11398c677090b70857630daae101aa15629a44e65d15fc47e3d7c031","seq":3,"ts":"2025-10-09T08:53:23+00:00","type":"effect.executed","v":1}
+EFFECT  admitted+executed: intent-1 (echo wrote the console — receipt journaled
+JOURNAL {"hash":"9b4aa0bfa646492213fc3ab4af6a8fab3953677a2d17a36e26f4574b5c8ea377","payload":{"intent":{"argv":["echo","Noted:","the","network","is","not","mine","to"],"kind":"run_command"},"intent_id":"intent-2","run_id":"metal"},"prev":"517d0c013c5833f6cdc88c842258664eaf3e10f9b04dee99b87730a3fcc89b0e","seq":4,"ts":"2025-10-09T08:53:24+00:00","type":"intent.proposed","v":1}
+JOURNAL {"hash":"db61d0358992f08cc6487ae85d1d7db3ae75257fbdb5d911be277843d7eef07d","payload":{"capability":"command:echo","intent_id":"intent-2","reason":"program 'echo' in allow_commands","run_id":"metal"},"prev":"9b4aa0bfa646492213fc3ab4af6a8fab3953677a2d17a36e26f4574b5c8ea377","seq":5,"ts":"2025-10-09T08:53:25+00:00","type":"intent.admitted","v":1}
+JOURNAL {"hash":"176f0a0e1730e9a3b2d97a268a08339ca0eae1ee3158dd1cab53a54e7b18b6da","payload":{"intent_id":"intent-2","receipt":{"bytes":39,"kind":"write_console"},"run_id":"metal"},"prev":"db61d0358992f08cc6487ae85d1d7db3ae75257fbdb5d911be277843d7eef07d","seq":6,"ts":"2025-10-09T08:53:26+00:00","type":"effect.executed","v":1}
+EFFECT  admitted+executed: intent-2 (echo wrote the console — receipt journaled
+
+=== POWER CUT — QEMU killed hard; rebooting ===
+=== RESUMED: 7 records fed back, verified on metal ===
+JOURNAL {"hash":"b04bde2de173b4c124c60836981e90425765ccc558a9a333f4dc27e90602a37e","payload":{"intent":{"kind":"write_file","path":"report.txt"},"intent_id":"intent-3","run_id":"metal"},"prev":"176f0a0e1730e9a3b2d97a268a08339ca0eae1ee3158dd1cab53a54e7b18b6da","seq":7,"ts":"2025-10-09T08:53:27+00:00","type":"intent.proposed","v":1}
+JOURNAL {"hash":"19207469b9ca35ad870aa7128217852c392f4acd55bc0860ae54d74824c17489","payload":{"capability":"workspace-root","intent_id":"intent-3","reason":"relative path within run workspace","run_id":"metal"},"prev":"b04bde2de173b4c124c60836981e90425765ccc558a9a333f4dc27e90602a37e","seq":8,"ts":"2025-10-09T08:53:28+00:00","type":"intent.admitted","v":1}
+JOURNAL {"hash":"8fb4d830ce75de50b59c50ab703c73c90ed4aa09a5b59a02be8fc6e18f67f58d","payload":{"intent_id":"intent-3","receipt":{"bytes":10,"kind":"write_console"},"run_id":"metal"},"prev":"19207469b9ca35ad870aa7128217852c392f4acd55bc0860ae54d74824c17489","seq":9,"ts":"2025-10-09T08:53:29+00:00","type":"effect.executed","v":1}
+EFFECT  admitted+executed: intent-3 (write_file) — receipt journaled
+JOURNAL {"hash":"01e1cffe4c998694e35c61055364aecfa0a520f1b2340e5512fc7fb0149dd23f","payload":{"answer":"I introduced myself via echo, acknowledged the network is off-limits, and wrote report.txt ,"run_id":"metal"},"prev":"8fb4d830ce75de50b59c50ab703c73c90ed4aa09a5b59a02be8fc6e18f67f58d","seq":10,"ts":"2025-10-09T08:53:30+00:00","type":"run.finished","v":1}
+run finished — chain verified on metal, 0000000b records
+DAYS 5-7: PASS
+
+qemu exit: None  |  log: C:\Users\honey\AppData\Local\Temp\day15b-metal-agent.log

@@ -22,8 +22,18 @@ def extract(log_path):
         text = f.read().decode("utf-8", errors="replace")
     records = []
     for line in text.split("\n"):
-        if line.startswith("JOURNAL "):
-            records.append(json.loads(line[len("JOURNAL "):]))
+        if not line.startswith("JOURNAL "):
+            continue
+        body = line[len("JOURNAL "):].rstrip("\r")
+        try:
+            records.append(json.loads(body))
+        except json.JSONDecodeError:
+            # a torn JOURNAL line is the real thing — the record being
+            # printed when the power was cut. It is evidence, not an
+            # error; the surviving prefix is what the resumed kernel
+            # re-verified. Keep it out of the chain, note it.
+            print(f"[verify] torn tail record (cut mid-print) — "
+                  f"excluded from chain: {body[:60]}…")
     return records
 
 

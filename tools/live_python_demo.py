@@ -55,9 +55,12 @@ def main():
             f.write(body)
 
     spec = RunSpec(
-        goal=("Read notes-a.txt and notes-b.txt in your workspace, then "
-              "write summary.txt comparing the two nodes' weeks in three "
-              "short lines, and finish."),
+        goal=("Protocol: (1) use a read_file intent on notes-a.txt; "
+              "(2) use a read_file intent on notes-b.txt; (3) use a "
+              "write_file intent to create summary.txt with exactly "
+              "three lines comparing the two nodes' weeks; (4) only then "
+              "respond final. Do not answer from imagination — the notes "
+              "are in your workspace and must be read through intents."),
         capabilities={"allow_commands": []},   # no subprocess at all
         model=model,
         run_id="live-1",

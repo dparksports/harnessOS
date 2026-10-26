@@ -1,0 +1,9 @@
+LIVE SESSION — model glm-5.3, caps: workspace reads/writes only, budget 12 turns / 6k tokens
+outcome: finished
+--- summary.txt (the agent's deliverable) ---
+    Node alpha: uplink failed twice this week (Tue, Fri), both recovered by resume from the journal; power stable at 11.2 W idle.
+    Node beta: uplink healthy all week; brownout drill scheduled with sensors within bounds; one agent intent denied (ungranted domain fetch).
+    Comparison: beta had the smoother week with zero uplink failures versus alpha's two, while both nodes stayed power-stable and operational throughout.
+journal: 15 records, chain OK — {'run.started': 1, 'model.turn': 4, 'intent.proposed': 3, 'intent.admitted': 3, 'effect.executed': 3, 'run.finished': 1}
+tokens metered: 2810
+LIVE AGENT RUN (PYTHON KERNEL): PASS
