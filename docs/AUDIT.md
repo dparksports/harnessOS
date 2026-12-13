@@ -245,4 +245,6 @@ not verify:
     QEMU 10.2.1, where the tracked item had blamed 8.2. The image builds
     (limitation 13); whether it runs right is known only on the dev rig.
     In that job a failed oracle step skipped the drill; the two steps now
-    run whatever the other did.
+    run whatever the other did. The drill then failed before booting,
+    because its step alone lacked the QEMU path; that is now set for the
+    whole job.

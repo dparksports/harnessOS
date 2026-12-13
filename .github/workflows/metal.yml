@@ -135,6 +135,10 @@ jobs:
     name: "qemu-oracle-experimental (allowed to fail: the image boots to silence on CI runners)"
     runs-on: ubuntu-latest
     continue-on-error: true
+    env:
+      # the drive library's default is the dev rig's (a Windows scoop
+      # path). The drill step used to lack this and failed before booting.
+      QEMU_PATH_OVERRIDE: /usr/bin/qemu-system-i386
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -154,8 +158,6 @@ jobs:
       # boot must not also hide the drill's verdict
       - name: Byte-diff oracle (QEMU boot + journal comparison)
         if: ${{ !cancelled() && steps.image.outcome == 'success' }}
-        env:
-          QEMU_PATH_OVERRIDE: /usr/bin/qemu-system-i386
         run: python tools/oracle.py
       - name: Power-cut drill (same open item)
         if: ${{ !cancelled() && steps.image.outcome == 'success' }}
