@@ -180,8 +180,10 @@ not verify:
     and `monitor.rs` were run against Python by
     `tools/host_contract.py` on the reviewing machine. Building the
     `i686-unknown-none` image needs nightly Rust with `build-std`, and
-    running it needs QEMU; neither was available there. So the oracle,
-    the power-cut drill (and its `--sweep`), and the live agent have
+    running it needs QEMU; neither was available there. The image has
+    since been built on both CI runners (limitation 13), but it has not
+    been booted into a passing oracle anywhere. So the oracle, the
+    power-cut drill (and its `--sweep`), and the live agent have
     **not** been run against the changed kernel. `main.rs` itself — the
     serial reader, the command parser, the finish message — is covered
     only by that type-check. They should be re-run on the rig before any
@@ -192,12 +194,12 @@ not verify:
     does complete it (`powercut.powercut_resume_trials`); the port does
     not carry that part of SPEC v3. `metal/tools/powercut.py` reports
     when a cut leaves one, and skips the decision check for that run.
-13. **The GitHub workflow had not run on a runner when this release
-    was tagged.** What it invokes passed on the reviewing machine
-    (`tools/ci_suite.py`, 662 of the suite's 664 tests; macOS, Python
-    3.9); the pull request carrying the release is the first run on
-    ubuntu and windows runners, Python 3.12, and of the new
-    `kernel-host-contract` job.
+13. **The GitHub workflow ran on a runner for the first time with the
+    pull request carrying this release (2026-12-13).** The new
+    `kernel-host-contract` job passed on ubuntu and windows, and the
+    metal image built with nightly Rust on both; neither had run anywhere
+    but the reviewing machine (macOS, Python 3.9). The suite legs did
+    not all pass: see 18, 19 and 20.
 14. **The suite's two tracked exclusions** (the m29 soak's
     compaction-merge boundary and the m1 wall-clock parallel-speedup
     bound) still run only outside CI.
@@ -218,3 +220,29 @@ not verify:
     carries the defects this review fixed in main, and the tag
     `v2026.10.5.12` names different code than the changelog's M51
     entry. Porting it forward or retiring the tags is undecided.
+18. **The full suite does not pass on Windows.** Until this release the
+    Windows job ran 35 tests (`test_m51_edge`, `test_ledger`); this
+    release made it run the whole suite, and on the first run 279 of 659
+    tests failed on Python 3.12 and 280 on 3.9. Most of it predates
+    the review: a `Ledger` keeps its file handle until `close()`, the
+    suite never closes one, and Windows will not delete an open file —
+    under a harness that applies that one rule on macOS, 295 of main's
+    510 tests and 366 of this tree's 659 end with a journal handle still
+    open. The rest: reads in text mode with no encoding decode as cp1252
+    there, so a record holding a non-ASCII character (the em dashes in
+    `reason` strings, among others) fails its hash when re-read;
+    `signal.SIGKILL` does not exist; compaction cannot `os.replace` a
+    journal another component holds open. None of it is fixed here. The
+    Windows legs are left red rather than skipped or allowed to fail.
+19. **A read through a dangling symlink is not withheld on Windows.**
+    `test_handle_read_through_a_symlink_is_withheld` finds no denial
+    there. The cause is not established: it may be the verdict's path
+    comparison under the runner's short-name temp directory, or a real
+    gap. The test is left failing rather than skipped.
+20. **The metal image boots to silence on CI runners, and the QEMU
+    version is not why.** The oracle failed on that first run exactly as
+    on main — connect accepted, zero serial bytes — on ubuntu-26.04 with
+    QEMU 10.2.1, where the tracked item had blamed 8.2. The image builds
+    (limitation 13); whether it runs right is known only on the dev rig.
+    In that job a failed oracle step skipped the drill; the two steps now
+    run whatever the other did.

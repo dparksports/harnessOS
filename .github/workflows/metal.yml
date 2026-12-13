@@ -30,8 +30,18 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
-        python-version: ["3.9", "3.12"]
+        # Python 3.9 has no build for ubuntu-26.04, which ubuntu-latest
+        # now resolves to: setup-python fails before a single test runs.
+        # That leg pins the newest image that carries 3.9.
+        include:
+          - os: ubuntu-24.04
+            python-version: "3.9"
+          - os: ubuntu-latest
+            python-version: "3.12"
+          - os: windows-latest
+            python-version: "3.9"
+          - os: windows-latest
+            python-version: "3.12"
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -114,12 +124,15 @@ jobs:
     # no longer be masked inside a green gate. Do not fold these steps
     # back into the gated jobs while the item is open; do remove this
     # job's allowed-failure status once the item closes.
-    # TRACKED OPEN ITEM (H close-out): ubuntu-24.04's QEMU 8.2 boots
-    # our ELF32 image to silence (connect-accepted, zero serial bytes)
-    # where the dev rig's QEMU 10.x boots it instantly. The oracle is a
-    # REQUIRED gate on the dev rig (`python tools/oracle.py`) and
-    # best-effort here until the 8.2 difference is root-caused.
-    name: "qemu-oracle-experimental (allowed to fail: tracked QEMU-8.2 item)"
+    # TRACKED OPEN ITEM (H close-out): the image boots to silence on CI
+    # runners — connect accepted, zero serial bytes, QEMU killed at the
+    # timeout — where the dev rig boots it instantly. First seen on
+    # ubuntu-24.04 with QEMU 8.2 and blamed on that version; on
+    # 2026-12-13 the first run on ubuntu-26.04, QEMU 10.2.1, was silent
+    # in exactly the same way, so the version is not the cause and the
+    # root cause is unknown. The oracle is a REQUIRED gate on the dev rig
+    # (`python tools/oracle.py`) and best-effort here until it is found.
+    name: "qemu-oracle-experimental (allowed to fail: the image boots to silence on CI runners)"
     runs-on: ubuntu-latest
     continue-on-error: true
     steps:
@@ -132,13 +145,18 @@ jobs:
           rustup toolchain install nightly --profile minimal --component rust-src
           sudo apt-get update && sudo apt-get install -y qemu-system-x86
       - name: Build the metal image
+        id: image
         working-directory: metal
         run: |
           rustup override set nightly
           cargo build --release
+      # the two checks below run whatever the other one did: a silent
+      # boot must not also hide the drill's verdict
       - name: Byte-diff oracle (QEMU boot + journal comparison)
+        if: ${{ !cancelled() && steps.image.outcome == 'success' }}
         env:
           QEMU_PATH_OVERRIDE: /usr/bin/qemu-system-i386
         run: python tools/oracle.py
-      - name: Power-cut drill (same tracked QEMU-8.2 item)
+      - name: Power-cut drill (same open item)
+        if: ${{ !cancelled() && steps.image.outcome == 'success' }}
         run: python metal/tools/powercut.py

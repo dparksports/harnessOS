@@ -11,8 +11,10 @@ that brace — the built archive is compared against the source tree in
 BOTH directions, and the console scripts are checked too.
 
 The build never installs anything into the interpreter running the
-suite: `pip wheel --no-build-isolation` only reads the ambient build
-backend.
+suite. `pip wheel --no-build-isolation` only reads the ambient build
+backend; where no setuptools able to read the [project] table is
+present (a Python 3.12 environment ships none — the first CI run on
+one failed here), the build runs isolated and pip provisions its own.
 """
 import os
 import subprocess
@@ -23,6 +25,22 @@ import zipfile
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SRC = os.path.join(REPO, "src")
+MIN_SETUPTOOLS_MAJOR = 68  # pyproject's build-system requirement
+
+
+def _wheel_command(dist):
+    """`pip wheel` for the repo, writing into `dist`. With a setuptools
+    that can read the [project] table already present, the build reads
+    that and nothing else (`--no-build-isolation`); otherwise pip builds
+    in an isolated environment and provisions the backend itself."""
+    try:
+        import setuptools
+        capable = (int(setuptools.__version__.split(".")[0])
+                   >= MIN_SETUPTOOLS_MAJOR)
+    except (ImportError, ValueError):
+        capable = False
+    argv = [sys.executable, "-m", "pip", "wheel", "--no-deps", "-w", dist]
+    return argv + (["--no-build-isolation"] if capable else []) + [REPO]
 
 
 def _src_modules():
@@ -40,10 +58,8 @@ class TestWheelShipsEveryModule(unittest.TestCase):
     def setUpClass(cls):
         cls.tmp = tempfile.TemporaryDirectory()
         dist = os.path.join(cls.tmp.name, "dist")
-        build = subprocess.run(
-            [sys.executable, "-m", "pip", "wheel", "--no-deps",
-             "--no-build-isolation", "-w", dist, REPO],
-            capture_output=True, text=True, timeout=600)
+        build = subprocess.run(_wheel_command(dist),
+                               capture_output=True, text=True, timeout=600)
         wheels = []
         if os.path.isdir(dist):
             wheels = [f for f in os.listdir(dist) if f.endswith(".whl")]

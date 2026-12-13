@@ -1157,8 +1157,10 @@ class TestLedgerIntegrity(Scratch):
         real_fsync = os.fsync
         with mock.patch("ledger.os.fsync", wraps=real_fsync) as synced:
             compact_journal(path, keep_tail=5)
-        # the archive, the new journal, and the directory entries twice
-        self.assertGreaterEqual(synced.call_count, 4)
+        # the archive, the new journal, and the directory entries twice —
+        # except on win32, where a directory cannot be opened to be synced
+        # and the rename's own durability is not forced
+        self.assertGreaterEqual(synced.call_count, 2 if os.name == "nt" else 4)
 
 
 # --- the model seam --------------------------------------------------------
@@ -1289,7 +1291,9 @@ class TestScheduler(Scratch):
         os.makedirs(self.runs, exist_ok=True)
         with self.assertRaises(ValueError):
             mgr.fork("../outside-run", 0)
-        self.assertEqual(os.listdir(self.root), ["outside-run", "runs"])
+        # sorted: a directory's listing order belongs to the filesystem
+        self.assertEqual(sorted(os.listdir(self.root)),
+                         ["outside-run", "runs"])
 
     def _source(self, mgr):
         submit(mgr, "src", "write two files", {},

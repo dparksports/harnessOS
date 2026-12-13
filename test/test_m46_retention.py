@@ -71,7 +71,8 @@ class TestRetention(unittest.TestCase):
                                         "artifact.trashed",
                                         "trash.purged"])
         Ledger.verify_file(self.journal)
-        self.assertEqual(os.listdir(self.trash),
+        # sorted: a directory's listing order belongs to the filesystem
+        self.assertEqual(sorted(os.listdir(self.trash)),
                          ["new-thing.json", "trash.journal.jsonl"])
 
     def test_a_trash_journal_that_does_not_verify_is_not_purged_from(self):

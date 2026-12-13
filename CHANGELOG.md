@@ -78,10 +78,19 @@ could not fail. It now cuts a live run while the actuator fires and
 resumes at every byte offset
 (`powercut.powercut_resume_trials`), counting fires across the cut.
 
-**Not verified on the reviewing machine** (no nightly Rust, no QEMU):
-the `i686-unknown-none` image build, the QEMU oracle and power-cut
-drill, and the GitHub workflow itself. `docs/AUDIT.md` carries the
-list.
+**The first run on a runner** (the pull request carrying this
+release, 2026-12-13) settled some of that and opened a larger item.
+The kernel host contract passed on ubuntu and windows, and the metal
+image built with nightly Rust on both. The QEMU oracle failed there
+exactly as it had on main: the image boots to silence on CI runners,
+and the QEMU version is not why. And the full Python suite does not
+pass on Windows — that job had been running 35 tests, and of 659 it
+fails 279 and 280 (Python 3.12 and 3.9), mostly because a journal
+handle stays open until `close()` and Windows will not delete an open
+file. Those are recorded, not
+fixed: `docs/AUDIT.md`, limitations 13 and 18–20. Still not run: the
+oracle and the power-cut drill on the dev rig, and a live agent
+session on the changed kernel.
 
 ## v2026.10.5.12 — the edge profile (M51)
 
