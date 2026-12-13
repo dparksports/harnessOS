@@ -34,10 +34,15 @@ def _drain(sock, out, timeout):
     return out
 
 
-def drive(commands, log_path, kill_after_command=None, timeout=30):
+def drive(commands, log_path, kill_after_command=None, timeout=30,
+          cut_without_waiting=False):
     """Run the image; feed commands; capture everything. If
     kill_after_command=N, kill QEMU hard right after the Nth command
-    (1-based) — the power cut. Returns (qemu_exit_code_or_None, text)."""
+    (1-based) — the power cut. With cut_without_waiting the kill lands
+    while the kernel is still handling that command (nothing is drained
+    first), so a record may be torn exactly as flash would tear it;
+    otherwise the command's reply is drained first and the cut finds the
+    kernel idle. Returns (qemu_exit_code_or_None, text)."""
     port = free_port()
     qemu_err_path = log_path + ".qemu-stderr"
     qemu_err = open(qemu_err_path, "w")
@@ -55,12 +60,19 @@ def drive(commands, log_path, kill_after_command=None, timeout=30):
             out += sock.recv(4096)
         for i, cmd in enumerate(commands):
             sock.sendall(cmd.encode() + b"\n")
-            time.sleep(0.03)
-            out = _drain(sock, out, 0.4)
             if kill_after_command is not None and i + 1 == kill_after_command:
+                if not cut_without_waiting:
+                    time.sleep(0.03)
+                    out = _drain(sock, out, 0.4)
+                else:
+                    # take whatever has already reached the host; the
+                    # rest was never durable
+                    out = _drain(sock, out, 0.0)
                 proc.kill()  # power cut: no shutdown, no flush, no exit code
                 time.sleep(0.2)
                 break
+            time.sleep(0.03)
+            out = _drain(sock, out, 0.4)
         if kill_after_command is None:
             out = _drain(sock, out, timeout)
         try:

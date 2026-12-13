@@ -39,6 +39,9 @@ def main():
         epochs=int(intent["epochs"]),
         lr=float(intent.get("lr", 0.05)),
         checkpoint_every=int(intent.get("checkpoint_every", 10)),
+        # the gate travels with the job: a model trained without its
+        # suite is registered with no gate and can never be "verified"
+        suite_name=intent.get("suite_name"),
         slow_epoch_ms=args.slow_epoch_ms)
     outcomes = manager.run_all()
     manager.close()

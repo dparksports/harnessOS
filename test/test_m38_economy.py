@@ -137,7 +137,7 @@ class TestMoneyCLI(unittest.TestCase):
         self.root = self.tmp.name
         run_cli("--json", "--root", self.root, "init")
         run_cli("--json", "--root", self.root, "run", "submit",
-                "--goal", "paid work", "--run-id", "p1")
+                "--goal", "paid work", "--run-id", "p1", "--stub")
 
     def tearDown(self):
         self.tmp.cleanup()

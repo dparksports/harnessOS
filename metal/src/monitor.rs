@@ -58,17 +58,25 @@ pub fn decide_run_command<'a>(argv: &[&'a str], allow: &[&str]) -> Verdict<'a> {
     }
 }
 
-/// Path check for write_file (SPEC v1): deny empty, absolute, or `..`
-/// components — the v1 rules, byte-identical reasons.
+/// Path check for write_file (SPEC v1): every reason monitor.py's
+/// `_path_error` gives, in its order, byte-identical — empty, too long,
+/// absolute, then each component (after `\` is read as `/`): empty, `.`
+/// or `..`, then anything outside the safe set. The port used to stop
+/// after the third: a `~`, a `%`, a unicode look-alike or a 513-byte
+/// path was admitted here and denied by Python — two kernels, two
+/// decisions.
 pub fn path_error(path: &str) -> Option<&'static str> {
     if path.is_empty() {
         return Some("requires a non-empty path");
+    }
+    if path.chars().count() > 512 {
+        return Some("path too long");
     }
     if path.starts_with('/') {
         return Some("absolute path");
     }
     // split on '/' and '\' without allocation; every component must be
-    // a plain non-empty name
+    // a plain non-empty safe name
     let bytes = path.as_bytes();
     let mut start = 0usize;
     for i in 0..=bytes.len() {
@@ -77,10 +85,23 @@ pub fn path_error(path: &str) -> Option<&'static str> {
             if part.is_empty() || part == "." || part == ".." {
                 return Some("path traversal or empty component not allowed");
             }
+            if !part.bytes().all(safe_component_byte) {
+                return Some("unsafe characters in path component");
+            }
             start = i + 1;
         }
     }
     None
+}
+
+/// One byte of a safe component — the mirror of monitor.py's
+/// `_SAFE_COMPONENT` = `[A-Za-z0-9._@ +{}\[\]-]+`. A non-ASCII character
+/// is all bytes >= 0x80, so it fails exactly as Python's match fails.
+fn safe_component_byte(b: u8) -> bool {
+    matches!(b,
+        b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9'
+        | b'.' | b'_' | b'@' | b' ' | b'+' | b'{' | b'}' | b'[' | b']' | b'-'
+    )
 }
 
 pub fn decide_write_file(path: &str) -> Verdict<'_> {

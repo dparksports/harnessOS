@@ -19,7 +19,7 @@ class TestAuditExport(unittest.TestCase):
         self.root = self.tmp.name
         run_cli("--json", "--root", self.root, "init")
         run_cli("--json", "--root", self.root, "run", "submit",
-                "--goal", "audited work", "--run-id", "a1")
+                "--goal", "audited work", "--run-id", "a1", "--stub")
 
     def tearDown(self):
         self.tmp.cleanup()

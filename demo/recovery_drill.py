@@ -87,7 +87,9 @@ def main():
     d = Dispatcher(os.path.join(root, "dispatch"))
     job = d.claim()
     del job  # the peer dies holding the claim
-    drill("peer mid-dispatch", d.requeue_stale() == 1,
+    # max_age_s=0: the drill's peer "died" this instant; the default
+    # horizon (15 min) rightly leaves a fresh claim to its live worker
+    drill("peer mid-dispatch", d.requeue_stale(max_age_s=0) == 1,
           "stale claim returned to pending")
     PeerWorker(root, b, name="beta").work_one()
     outcome = fleet.poll(runs, job_id)["outcome"]

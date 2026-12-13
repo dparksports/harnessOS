@@ -27,7 +27,8 @@ from modes import (MODES, SUSPENDED_INTENTS, apply_mode,  # noqa: E402
 from model import CannedModel                             # noqa: E402
 from monitor import decide                                # noqa: E402
 from os_tax import measure as os_tax_measure              # noqa: E402
-from powercut import no_double_fire_verifier, powercut_trials  # noqa: E402
+from powercut import (chain_verifier, cut_while_firing,  # noqa: E402
+                      fencing_rule, powercut_resume_trials, powercut_trials)
 from protocol import (EFFECT_COMMIT, EFFECT_EXECUTED,     # noqa: E402
                       EFFECT_SUPERSEDED, INTENT_ADMITTED,
                       INTENT_PROPOSED, MODEL_TURN, RUN_STARTED,
@@ -467,8 +468,11 @@ class TestSelfUpdate(unittest.TestCase):
 
 
 class TestPowerCut(unittest.TestCase):
-    def test_byte_truncations_repair_and_never_double_fire(self):
+    def test_byte_truncations_repair_to_a_chain(self):
+        """Guard: the repair claim already held before the review; it
+        must keep holding."""
         tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
         path = os.path.join(tmp.name, "j.jsonl")
         led = Ledger(path, clock=logical_clock()).open()
         intent = {"kind": "device.command", "device": "valve-1",
@@ -495,13 +499,63 @@ class TestPowerCut(unittest.TestCase):
         led.close()
         with open(path, "rb") as f:
             journal_bytes = f.read()
-        report = powercut_trials(journal_bytes,
-                                 no_double_fire_verifier({fence}))
+        report = powercut_trials(journal_bytes, chain_verifier)
         self.assertEqual(report["violations"], [])
-        self.assertGreaterEqual(report["trials"], len(journal_bytes))
+        self.assertEqual(report["trials"], len(journal_bytes) + 1)
         self.assertEqual(report["outcomes"]["repaired"],
                          report["trials"])  # every cut repairs to a chain
-        tmp.cleanup()
+
+    def test_a_cut_at_every_byte_resumes_without_a_second_fire(self):
+        """The fencing claim, exercised. A real run is cut while the
+        actuator is firing; for every byte offset of what was durable,
+        the machine reboots and the kernel resumes, and the actuator's
+        fires are counted ACROSS the cut.
+
+        The old test truncated a FINISHED journal and looked for a
+        duplicate receipt inside the prefix — which truncation can never
+        produce. Nothing was ever resumed; the check could not fail."""
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        cut = cut_while_firing(tmp.name)
+        report = powercut_resume_trials(cut)
+        self.assertEqual(report["violations"], [])
+        self.assertEqual(report["trials"], len(cut["after_fire"]) + 1)
+        # every state the cut can leave was actually resumed
+        for regime in ("receipt survived",
+                       "commit survived, receipt lost",
+                       "admitted or proposed, no commit",
+                       "model turn survived, nothing proposed",
+                       "run started, intent never durable"):
+            self.assertGreater(report["regimes"].get(regime, 0), 0, regime)
+
+    def test_the_rule_itself_can_fail(self):
+        """A check that cannot fail is not evidence. (Passes on the
+        pre-review code too.)"""
+        cut = {"intent_id": "i-1"}
+        committed = [{"type": EFFECT_COMMIT,
+                      "payload": {"intent_id": "i-1"}}]
+        executed = [{"type": EFFECT_EXECUTED,
+                     "payload": {"intent_id": "i-1"}}]
+        superseded = [{"type": EFFECT_SUPERSEDED,
+                       "payload": {"intent_id": "i-1"}}]
+        lost = "commit survived, receipt lost"
+        self.assertEqual(fencing_rule(lost, committed + superseded, 0, cut),
+                         [])
+        self.assertTrue(fencing_rule(lost, committed + superseded
+                                     + executed, 1, cut))  # fired again
+        self.assertTrue(fencing_rule(lost, committed + executed, 1, cut))
+        # uncommitted work must happen exactly once, under one fence
+        self.assertTrue(fencing_rule("admitted or proposed, no commit",
+                                     [], 0, cut))  # vanished
+        self.assertTrue(fencing_rule("admitted or proposed, no commit",
+                                     executed, 1, cut))  # unfenced
+        self.assertEqual(fencing_rule("admitted or proposed, no commit",
+                                      committed + executed, 1, cut), [])
+        done = "receipt survived"
+        self.assertEqual(fencing_rule(done, committed + executed, 0, cut),
+                         [])
+        self.assertTrue(fencing_rule(done, committed + executed + executed,
+                                     0, cut))  # executed twice
 
 
 class TestOsTax(unittest.TestCase):

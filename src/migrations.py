@@ -134,6 +134,7 @@ def migrate_journal(path: str, migrations=None, dry_run: bool = False) -> dict:
 RELEASE_MIGRATIONS = [
     {"release": "v0.2.0", "migrations": ["backfill-usage"]},
     {"release": "v3.0.0", "migrations": []},
+    {"release": "v2026.10.5.52", "migrations": []},
 ]
 
 

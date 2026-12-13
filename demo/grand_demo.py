@@ -281,7 +281,9 @@ def main():
             "lambda intent, intent_id, run_id=None: "
             "{'kind': 'reverse_text', "
             "'text': intent.get('text', '')[::-1]})\n")
-    plugin_mgr = PluginManager(pdir)
+    # a plugin is arbitrary code in this process: loading it is an
+    # explicit act, never a side effect of listing a directory
+    plugin_mgr = PluginManager(pdir, trust_plugins=True)
     loaded = plugin_mgr.load_all()
     api = plugin_mgr.api
     assert "reverse_text" in api.intent_kinds

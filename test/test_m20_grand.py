@@ -234,7 +234,7 @@ class TestGrandIntegration(unittest.TestCase):
                 "lambda intent, intent_id, run_id=None: "
                 "{'kind': 'reverse_text', "
                 "'text': intent.get('text', '')[::-1]})\n")
-        plugin_mgr = PluginManager(pdir)
+        plugin_mgr = PluginManager(pdir, trust_plugins=True)
         loaded = plugin_mgr.load_all()
         api = plugin_mgr.api
         self.assertEqual(loaded, ["reverse"])

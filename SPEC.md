@@ -282,8 +282,14 @@ IS the rollback.
 
 - `src/modelcheck.py` logic lives in `fencing.modelcheck` — exhaustive
   interleavings, not samples.
-- `src/powercut.py` — truncation at EVERY byte offset (flash tears
-  mid-write), repair, chain verify, no-double-fire assertion.
+- `src/powercut.py` — two trial families. `powercut_trials`: truncation
+  at EVERY byte offset (flash tears mid-write), repair, chain verify.
+  `powercut_resume_trials`: the fencing claim itself — a real run is cut
+  WHILE the actuator fires, resumed at every byte offset of what was
+  durable, and the actuator's fires are counted across the cut. (A
+  prefix of a journal can never contain a duplicate receipt, so looking
+  for one in prefixes — the first "no double fire" check — said nothing
+  about double execution.)
 - `src/os_tax.py` — the governance tax measured: append µs (fsync and
   window), record bytes, decision µs. Reference numbers (dev host, NTFS,
   Python 3.13): append ≈ 2100–3100 µs fsync vs ≈ 28–50 µs window (W=50 ms)

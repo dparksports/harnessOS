@@ -65,14 +65,5 @@ class TestSigning(unittest.TestCase):
         self.assertFalse(result["deduped"])
 
 
-def make_package(name="greet", skill=None):
-    from protocol import canonicalize
-    skill = skill or SKILL
-    checksum = "sha256:" + hashlib.sha256(
-        canonicalize(skill)).hexdigest()
-    return {"skill_name": name, "version": "1.0", "checksum": checksum,
-            "skill": skill}
-
-
 if __name__ == "__main__":
     unittest.main()

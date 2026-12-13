@@ -16,8 +16,11 @@ import os
 import uuid
 from datetime import datetime, timezone
 
-from ledger import Ledger, verify_chain
-from protocol import DISPATCH_SENT, DISPATCH_RECEIVED
+from attenuate import narrow_capabilities
+from dispatch import plain_job_id
+from ledger import Ledger, read_history
+from protocol import (DISPATCH_SENT, DISPATCH_RECEIVED,
+                      valid_run_id)
 
 
 def _now():
@@ -83,7 +86,13 @@ class Fleet:
 
     def merge(self) -> dict:
         """One auditable timeline over every node. Per-node chains are
-        verified in place; a broken node poisons the merge loudly."""
+        verified in place; a broken node poisons the merge loudly.
+        Journals are read through ledger.read_history, so a compacted
+        journal still contributes its ARCHIVED records to the timeline
+        (an altered or missing archive breaks the node, on the record).
+        Verification follows ledger.Ledger.verify_file: the LIVE chain
+        must verify as a chain, and every archive behind the snapshot
+        must be present and digest-intact."""
         events = []
         verified_nodes = []
         broken = []
@@ -91,10 +100,9 @@ class Fleet:
             sysj = os.path.join(node["runs_dir"], "system.journal.jsonl")
             if not os.path.exists(sysj):
                 continue
-            with open(sysj) as f:
-                records = [json.loads(line) for line in f if line.strip()]
             try:
-                verify_chain(records)
+                Ledger.verify_file(sysj)
+                records = read_history(sysj)
             except Exception as e:  # noqa: BLE001 — merge reports, loudly
                 broken.append({"node": node["node_id"], "error": str(e)})
                 continue
@@ -110,11 +118,9 @@ class Fleet:
                 jp = os.path.join(node["runs_dir"], name, "journal.jsonl")
                 if not os.path.isfile(jp):
                     continue
-                with open(jp) as f:
-                    run_recs = [json.loads(line) for line in f
-                                if line.strip()]
                 try:
-                    verify_chain(run_recs)
+                    Ledger.verify_file(jp)
+                    run_recs = read_history(jp)
                 except Exception as e:  # noqa: BLE001 — merge reports
                     broken.append({"node": node["node_id"],
                                    "error": f"{name}: {e}"})
@@ -146,7 +152,10 @@ class Fleet:
             mgr = self._manager(runs_dir)
             mgr.sysj.open()
             mgr.sysj.reload()
-            rep = peer_reputation(mgr.sysj.records).get(peer_node_id)
+            # reputation reads history, not the live file: compaction may
+            # have archived the receipts that earned a peer its trust
+            rep = peer_reputation(read_history(mgr.sysj.path)) \
+                .get(peer_node_id)
             if rep is None:
                 raise ValueError(
                     f"peer {peer_node_id!r} has no dispatch history — "
@@ -176,7 +185,10 @@ class Fleet:
 
     def poll(self, runs_dir, job_id):
         """Fetch a dispatched job's result; on first sight, journal the
-        receipt at home. Returns None until the peer completes."""
+        receipt at home. Returns None until the peer completes. The
+        dedup/history read goes through ledger.read_history so a
+        compacted system journal still shows the earlier dispatch.sent /
+        dispatch.received records."""
         queue_dir = os.path.join(self.root, "dispatch")
         from dispatch import Dispatcher
         result = Dispatcher(queue_dir).poll_result(job_id)
@@ -185,13 +197,14 @@ class Fleet:
         mgr = self._manager(runs_dir)
         mgr.sysj.open()
         mgr.sysj.reload()
-        sent = next((r for r in mgr.sysj.records
+        history = read_history(mgr.sysj.path)
+        sent = next((r for r in history
                      if r["type"] == DISPATCH_SENT and
                      r["payload"].get("job_id") == job_id), None)
         trace_id = sent["payload"].get("trace_id") if sent else job_id
         already = any(r["type"] == DISPATCH_RECEIVED and
                       r["payload"].get("job_id") == job_id
-                      for r in mgr.sysj.records)
+                      for r in history)
         if not already:
             mgr.sysj.append(DISPATCH_RECEIVED, {
                 "job_id": job_id,
@@ -204,13 +217,39 @@ class Fleet:
 
 class PeerWorker:
     """The peer side of dispatch: claim jobs, execute them as normal
-    governed runs under this node's monitor, complete with a receipt."""
+    governed runs under this node's monitor, complete with a receipt.
 
-    def __init__(self, root, runs_dir, name=None):
+    Review fix: the capabilities a dispatch carries are NEVER taken at
+    face value — they are narrowed through attenuate.narrow_capabilities
+    against this node's explicit `visitor_grants` (default: none, i.e. a
+    visitor receives nothing that was not granted to visitors). A
+    ceiling that asks for more than this node grants visitors is
+    refused on the record (dispatch.refused in this node's journal, and
+    a refused receipt home), not quietly trimmed.
+    """
+
+    def __init__(self, root, runs_dir, name=None, visitor_grants=None):
         self.root = os.path.abspath(root)
         self.runs_dir = os.path.abspath(runs_dir)
         self.manifest = node_manifest(self.runs_dir, name=name)
         self.queue_dir = os.path.join(self.root, "dispatch")
+        self.visitor_grants = dict(visitor_grants) \
+            if isinstance(visitor_grants, dict) else {}
+
+    def _refuse(self, dispatcher, job_id, reason) -> dict:
+        """Refuse a job on the record: journal it here, complete with a
+        refused receipt so the queue does not loop on it."""
+        from scheduler import RunManager
+        mgr = RunManager(self.runs_dir, max_workers=2)
+        mgr.sysj.open()
+        mgr.sysj.append("dispatch.refused",
+                        {"job_id": job_id, "reason": reason,
+                         "node": self.manifest["node_id"]})
+        mgr.sysj.close()
+        result = {"job_id": job_id, "outcome": "refused", "reason": reason,
+                  "remote_run_id": None, "node": self.manifest["node_id"]}
+        dispatcher.complete(job_id, result)
+        return result
 
     def work_one(self) -> dict:
         """Claim and execute one job, if any are pending. Returns the
@@ -220,32 +259,40 @@ class PeerWorker:
         job = d.claim()
         if job is None:
             return None
-        spec = job["spec"]
+        # the payload is parsed and validated BEFORE anything can turn
+        # an error into a receipt — a malformed dispatch is refused
+        # loudly, never masked as finished work. The job id becomes a
+        # run id here (and a file name in the queue): a plain one only.
+        job_id = job.get("job_id")
+        spec = job.get("spec")
+        if not plain_job_id(job_id) or \
+                not valid_run_id(f"dispatched-{job_id}") or \
+                not isinstance(spec, dict) or \
+                not isinstance(spec.get("goal"), str) or \
+                not (spec.get("steps") is None or
+                     isinstance(spec.get("steps"), list)):
+            return self._refuse(d, job_id if isinstance(job_id, str)
+                                else "?", "malformed dispatch payload")
+        # THE one narrowing rule: the dispatch ceiling must fit inside
+        # what this node grants to visiting peers
+        caps, reason = narrow_capabilities(
+            self.visitor_grants, spec.get("capability_ceiling") or {})
+        if reason:
+            return self._refuse(d, job_id, reason)
+        caps["unattended"] = True  # M23-3: remote work fails closed
         from scheduler import RunManager, RunSpec
         mgr = RunManager(self.runs_dir, max_workers=2)
-        run_id = f"dispatched-{job['job_id']}"
-        # the ceiling intersects this node's own grants: the visitor
-        # never gets more than the node itself allows
-        caps = {}
-        for key, val in (spec.get("capability_ceiling") or {}).items():
-            own = ({"allow_commands": [],
-                    "allow_read_paths": [],
-                    "allow_domains": []}.get(key))
-            if isinstance(val, list) and isinstance(own, list):
-                caps[key] = sorted(set(val) & set(own))
-            else:
-                caps[key] = val
-        caps["unattended"] = True  # M23-3: remote work fails closed
+        run_id = f"dispatched-{job_id}"
         remote = RunSpec(goal=spec["goal"], run_id=run_id,
                          capabilities=caps, steps=spec.get("steps"),
                          clock=None)
-        remote.trace_id = job["job_id"]  # M34-0: one trace, two nodes
+        remote.trace_id = job_id  # M34-0: one trace, two nodes
         mgr.submit(remote)
         outcomes = mgr.run_all()
-        result = {"job_id": job["job_id"], "outcome":
+        result = {"job_id": job_id, "outcome":
                   outcomes.get(run_id, "unknown"),
                   "remote_run_id": run_id, "node": self.manifest["node_id"]}
-        d.complete(job["job_id"], result)
+        d.complete(job_id, result)
         return result
 
 
@@ -279,7 +326,10 @@ def _gossip_cycle(runs_dir, registry, gossip_dir, instance_name) -> dict:
     verified (publication is idempotent per name), then import arrivals
     with local re-verification. Returns the cycle's counts."""
     from federation import Federation
-    fed = Federation(runs_dir, gossip_dir, instance_name)
+    # a node holding the federation key must publish SIGNED artifacts:
+    # unsigned ones are exactly what its peers (same key) refuse
+    fed = Federation(runs_dir, gossip_dir, instance_name,
+                     signing_key=getattr(registry, "signing_key", None))
     published_facts = published_skills = 0
     for art in registry.all("fact"):
         if art["name"].startswith("rejected-import:"):

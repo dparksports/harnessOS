@@ -80,7 +80,7 @@ def main():
     print(f"          deployed v{payload['version']} "
           f"({payload['scenarios_passed']} scenario(s) proved)")
     code, _ = run_cli(*args, "schedule", "add", "* * * * *", None,
-                      "--id", "prep-daily")
+                      "--id", "prep-daily", "--stub")
     assert code == EXIT_OK
     # point the schedule at the deployed agent (params recorded)
     scheds = os.path.join(root, "runs", "schedules.journal.jsonl")

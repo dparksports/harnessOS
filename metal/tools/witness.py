@@ -51,15 +51,30 @@ def render(log_path):
             out.append(c("effect", "  " + line))
         elif line.startswith("DENIED"):
             out.append(c("deny", "  " + line))
+        elif line.startswith(("REFUSED", "REJECTED", "RECORD REFUSED")):
+            out.append(c("deny", "  " + line))
         elif line.startswith(("run finished", "DAYS", "POWER-CUT")):
             out.append(c("admit", line))
         elif line.startswith("JOURNAL "):
+            raw = line[len("JOURNAL "):].rstrip("\r")
             try:
-                rec = json.loads(line[len("JOURNAL "):].rstrip("\r"))
+                rec = json.loads(raw)
             except json.JSONDecodeError:
-                out.append(c("deny", "  ⚡ torn record — the power cut "
-                                     "landed mid-print; this line is the "
-                                     "moment of the cut, preserved"))
+                # a line the cut tore ends anywhere; a line the kernel
+                # finished ends as a record ends — and is then not torn
+                # but malformed, which is the kernel's doing, not the
+                # cut's (the first live session's final record: its
+                # answer was cut off at a typographic dash)
+                if raw.endswith(',"v":1}'):
+                    out.append(c("deny", "  ⚡ MALFORMED record — the "
+                                         "line is whole, so nothing tore "
+                                         "it in transit: the kernel wrote "
+                                         "a record that is not JSON"))
+                else:
+                    out.append(c("deny", "  ⚡ torn record — the power "
+                                         "cut landed mid-print; this line "
+                                         "is the moment of the cut, "
+                                         "preserved"))
                 continue
             rtype = rec["type"]
             head = rec["hash"][:12]

@@ -28,7 +28,7 @@ def main():
 
     run_cli(*args, "init")
     run_cli(*args, "run", "submit", "--goal", "consolidation work",
-            "--run-id", "c1")
+            "--run-id", "c1", "--stub")
 
     # BEAT 1 — green
     code, payload = run_cli(*args, "selfcheck")

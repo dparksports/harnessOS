@@ -9,9 +9,11 @@ import ipaddress
 from urllib.parse import urlparse
 
 from archspec import SpecOverBudget, check_budget, validate_spec
-from attenuate import check_grant, child_grant_ok
+from attenuate import ESCALATION, check_grant, child_grant_ok, \
+    narrow_capabilities
 from devices import validate_command
 from modes import suspended_in
+from protocol import ARTIFACT_DIR
 
 WORKSPACE_ROOT_GRANT = "workspace-root"
 READ_PATH_GRANT = "read-path"
@@ -25,7 +27,9 @@ def _admit(capability: str, reason: str) -> dict:
     return {"decision": "admit", "capability": capability, "reason": reason}
 
 
-_SAFE_COMPONENT = __import__("re").compile(r"^[A-Za-z0-9._@ +{}\[\]-]+$")
+# fullmatch, not match: `$` also matches just before a trailing newline, so
+# a component like "notes.txt\n" used to be admitted (review fix).
+_SAFE_COMPONENT = __import__("re").compile(r"[A-Za-z0-9._@ +{}\[\]-]+")
 
 
 def _path_error(path) -> str:
@@ -43,7 +47,7 @@ def _path_error(path) -> str:
     for part in path.replace("\\", "/").split("/"):
         if part in ("", ".", ".."):
             return "path traversal or empty component not allowed"
-        if not _SAFE_COMPONENT.match(part):
+        if not _SAFE_COMPONENT.fullmatch(part):
             return "unsafe characters in path component"
     return ""
 
@@ -51,6 +55,9 @@ def _path_error(path) -> str:
 def _under_allowed_root(path: str, roots) -> bool:
     for root in roots or []:
         root = str(root).rstrip("/")
+        # an empty root would prefix-match every absolute path — skip it
+        if not root:
+            continue
         if path == root or path.startswith(root + "/"):
             return True
     return False
@@ -108,19 +115,25 @@ def _as_list(value):
     return value if isinstance(value, list) else []
 
 
+def _in_artifact_store(path) -> bool:
+    """True for a relative path whose first component is the handle store."""
+    if not isinstance(path, str):
+        return False
+    return path.replace("\\", "/").split("/", 1)[0] == ARTIFACT_DIR
+
+
 def _spawn_decision(intent: dict, caps: dict) -> dict:
     if not caps.get("allow_spawn"):
         return _deny("spawn not granted")
     child = intent.get("child_capabilities")
     if not isinstance(child, dict):
         return _deny("spawn_run requires a child_capabilities object")
-    for list_key in ("allow_commands", "allow_read_paths", "allow_domains"):
-        parent_list = _as_list(caps.get(list_key))
-        child_list = _as_list(child.get(list_key))
-        if not set(child_list) <= set(parent_list):
-            return _deny("capability escalation denied")
-    if child.get("allow_spawn"):
-        return _deny("capability escalation denied")
+    # Review fix: the old check compared three list keys only, so a parent
+    # holding nothing but allow_spawn could hand a child allow_update,
+    # allow_train, allow_install, ... One rule now covers EVERY key.
+    _, reason = narrow_capabilities(caps, child)
+    if reason:
+        return _deny(ESCALATION)
     # SPEC v3: a child's budget grant must fit inside the parent's
     # remaining budget — attenuation may only shrink, and never against
     # wall time (see attenuate.py).
@@ -163,27 +176,42 @@ def decide(intent: dict, capabilities: dict) -> dict:
 
 
 def _decide(intent: dict, capabilities: dict) -> dict:
-    rules = (capabilities or {}).get("_policy_rules")
+    caps = capabilities if isinstance(capabilities, dict) else {}
+    kind = intent.get("kind")
+    rules = caps.get("_policy_rules")
     if rules:
-        pack_name = (capabilities or {}).get("policy_pack") or "?"
+        pack_name = caps.get("policy_pack") or "?"
         from policy import evaluate_policy
         verdict = evaluate_policy(rules, intent)
         if verdict["matched"] is not None and \
                 verdict["decision"] in ("deny", "ask"):
-            return {"decision": verdict["decision"],
-                    "reason": f"policy {pack_name!r} rule "
-                              f"{verdict['matched']}: {verdict['reason']}"
-                              .rstrip(": ")}
-    result = _decide_raw(intent, capabilities)
-    ask_on = (capabilities or {}).get("ask_on") or {}
-    if result["decision"] == "deny" \
-            and intent.get("kind") in ask_on.get("intents", []):
+            reason = f"policy {pack_name!r} rule {verdict['matched']}: " \
+                     f"{verdict['reason']}".rstrip(": ")
+            if verdict["decision"] == "deny":
+                return {"decision": "deny", "reason": reason}
+            # A pack `ask` falls through to the unattended guard below: it
+            # used to return early, parking an unattended run on the human
+            # queue — exactly what M23-3 forbids. It is never pre-approved.
+            result = {"decision": "ask", "reason": reason, "policy": True}
+        else:
+            result = _decide_raw(intent, capabilities)
+    else:
+        result = _decide_raw(intent, capabilities)
+    # Node-mode suspensions and exhausted grants are node-level safety
+    # state: a human (or a pre-approval) may not escalate past them.
+    escalable = result.pop("escalable", True)
+    from_policy = result.pop("policy", False)
+    ask_on = caps.get("ask_on") or {}
+    if escalable and result["decision"] == "deny" \
+            and kind in ask_on.get("intents", []):
         result = {"decision": "ask", "reason": result["reason"]}
     if result["decision"] == "ask":
-        if (capabilities or {}).get("unattended"):
-            if intent.get("kind") in \
-                    (capabilities.get("ask_preapproved") or []):
+        if caps.get("unattended"):
+            preapproved = caps.get("ask_preapproved")
+            if not from_policy and isinstance(preapproved, list) and \
+                    kind in preapproved:
                 return {"decision": "admit",
+                        "capability": "pre-approved",
                         "grant": "pre-approved",
                         "reason": "intent kind pre-approved for "
                                   "unattended runs"}
@@ -202,8 +230,9 @@ def _decide_raw(intent: dict, capabilities: dict) -> dict:
     # private key (`_mode`) by the caller; it never enters the journal.
     mode = caps.get("_mode")
     if mode and kind in suspended_in(mode):
-        return _deny(f"node mode {mode!r} suspends {kind!r} "
-                     f"(degradation ladder)")
+        return {"decision": "deny", "escalable": False,
+                "reason": f"node mode {mode!r} suspends {kind!r} "
+                          f"(degradation ladder)"}
 
     # SPEC v3: budget attenuation — a delegated grant is bounded by
     # journaled usage (effects/tokens), never by wall time. `_usage` is
@@ -212,12 +241,17 @@ def _decide_raw(intent: dict, capabilities: dict) -> dict:
     if grant is not None and kind not in ("memory.recall", "run.wait"):
         reason = check_grant(grant, caps.get("_usage") or {})
         if reason:
-            return _deny(reason)
+            return {"decision": "deny", "escalable": False, "reason": reason}
 
     if kind == "write_file":
         err = _path_error(intent.get("path"))
         if err:
             return _deny(err)
+        if _in_artifact_store(intent.get("path")):
+            # the handle store is the effector's: an agent that could
+            # rewrite a handle could swap the bytes behind a verified claim
+            return _deny("the artifact store is read-only for agents "
+                         "(handles are read, never written)")
         return _admit(WORKSPACE_ROOT_GRANT, "relative path within run workspace")
 
     if kind in ("read_file", "list_dir"):
@@ -227,7 +261,7 @@ def _decide_raw(intent: dict, capabilities: dict) -> dict:
         if not path:
             return _admit(WORKSPACE_ROOT_GRANT, "workspace root listing")
         err = _path_error(path)
-        if err == "" :
+        if err == "":
             return _admit(WORKSPACE_ROOT_GRANT, "relative path within run workspace")
         if err == "absolute path" and isinstance(path, str) \
                 and _under_allowed_root(path, caps.get("allow_read_paths")):
@@ -239,6 +273,13 @@ def _decide_raw(intent: dict, capabilities: dict) -> dict:
         if not isinstance(argv, list) or not argv or \
                 not all(isinstance(a, str) for a in argv):
             return _deny("run_command requires a non-empty argv of strings")
+        # The artifact store is read by handle (read_file, which honors
+        # the claim verdicts), not by a command naming it. This sees argv
+        # tokens only — what a shell built from them does is beyond the
+        # monitor (a governed subprocess is not a sandbox).
+        if any(_in_artifact_store(arg) for arg in argv[1:]):
+            return _deny("the artifact store is read by handle "
+                         "(read_file), never through a command")
         program = argv[0]
         if program in _as_list(caps.get("allow_commands")):
             return _admit(f"command:{program}",
@@ -380,7 +421,9 @@ def _decide_raw(intent: dict, capabilities: dict) -> dict:
                                intent.get("args"))
         if err:
             return _deny(err)
-        if not device.get("reversible", True):
+        # Fail closed on an incomplete declaration: a device must SAY a
+        # command is reversible. Omitting the flag used to mean reversible.
+        if device.get("reversible") is not True:
             return _deny(f"command {intent.get('command')!r} on "
                          f"{device_name!r} is irreversible — requires "
                          f"human approval (add device.command to "

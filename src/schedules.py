@@ -15,7 +15,7 @@ day-of-month and day-of-week are restricted, either may match.
 import os
 from datetime import datetime, timedelta, timezone
 
-from ledger import Ledger
+from ledger import Ledger, read_history
 from protocol import SCHEDULE_CREATED, SCHEDULE_DELETED, SCHEDULE_FIRED
 
 _MINUTE_SCAN_LIMIT = 366 * 24 * 60  # one year of minutes, bounded
@@ -111,9 +111,11 @@ class ScheduleRunner:
         self.quiet_hours = quiet_hours
 
     def _records(self):
-        self.journal.open()  # idempotent; loads from disk
-        self.journal.reload()  # cross-instance truth
-        return list(self.journal.records)
+        """Every record the schedule journal ever had, read through
+        ledger.read_history — a compacted schedule journal still lists
+        its schedules and its fired slots."""
+        self.journal.open()  # idempotent; appends below need the fd
+        return read_history(self.journal.path)
 
     def create(self, expr, goal, capabilities=None, steps=None,
                schedule_id=None, max_total_tokens=None,

@@ -13,15 +13,29 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 
+import replay
 from agent import Agent
-from ledger import Ledger
+from attenuate import narrow_capabilities, remaining_grant, \
+    usage_from_records
+from ledger import Ledger, read_history
+from modes import current_mode
 from model import CannedModel
-from protocol import (QUOTA_EXCEEDED, SCHED_PREEMPTED, RUN_FORKED,
+from protocol import (QUOTA_EXCEEDED, RUN_FORKED,
     RUN_FINISHED, RUN_REPLAYED, RUN_RESUMED, RUN_STARTED,
     SCHED_COMPLETED, SCHED_DEQUEUED, SCHED_ENQUEUED, WORKFLOW_PLAN,
     TRAIN_CHECKPOINT, TRAIN_EPOCH, TRAIN_FINISHED, TRAIN_STARTED,
-)
+    API_REJECTED, valid_run_id)
 from registry import Registry
+
+
+def _read_journal(path: str) -> list:
+    """Every record of a journal file, compaction included (the records a
+    snapshot archived are expanded back in)."""
+    try:
+        return read_history(path)
+    except (OSError, ValueError):
+        # not a journal yet, or unreadable: the caller treats it as empty
+        return []
 from trainer import ToyTrainer
 
 
@@ -197,7 +211,8 @@ class RunManager:
     """
 
     def __init__(self, runs_dir, max_workers=1, project=None,
-                 project_quota_tokens=None):
+                 project_quota_tokens=None, mode=None, device_bus=None,
+                 update_state=None):
         if project:
             base = os.path.join(runs_dir, "projects", project)
         else:
@@ -216,6 +231,12 @@ class RunManager:
         self._queue = []
         self._sysj_open = False
         self._registry = None
+        # SPEC v3 edge profile: the node mode and the hardware buses used
+        # to stop here — runs executed through a RunManager never saw
+        # them, so the degradation ladder only held for direct Agent use
+        self.mode = mode
+        self.device_bus = device_bus
+        self.update_state = update_state
 
     @property
     def registry(self) -> Registry:
@@ -229,11 +250,7 @@ class RunManager:
         path = os.path.join(self.runs_dir, run_id, "journal.jsonl")
         if not os.path.exists(path):
             return False
-        with open(path) as f:
-            for line in f:
-                if '"train.finished"' in line:
-                    return True
-        return False
+        return any(rec["type"] == TRAIN_FINISHED for rec in _read_journal(path))
 
     def submit_train(self, parent_run_id, intent_id, train_spec, model_name,
                      dataset_name, dataset_rows, epochs, lr,
@@ -274,7 +291,21 @@ class RunManager:
         with self._lock:
             self._ensure_open()
             self.sysj.reload()  # seq/prev come from the file, not memory
+            if spec.run_id is None:
+                # never hand out an id that already names a journal: the
+                # new run would have "completed" by replaying the old one
+                while True:
+                    self._counter += 1
+                    candidate = f"run-{self._counter}"
+                    if candidate not in self._allocated_run_ids and \
+                            not os.path.exists(os.path.join(
+                                self.runs_dir, candidate, "journal.jsonl")):
+                        break
+                spec.run_id = candidate
+                self._allocated_run_ids.add(spec.run_id)
+            self._check_run_id(spec)
             self._budget_check(spec)
+            self._policy_check(spec)
             if self.project_quota_tokens is not None:
                 used = sum(
                     int(r["payload"].get("tokens_in", 0))
@@ -290,9 +321,6 @@ class RunManager:
                     raise QuotaExceeded(
                         f"project quota exhausted: {used} >= "
                         f"{self.project_quota_tokens} tokens")
-            if spec.run_id is None:
-                self._counter += 1
-                spec.run_id = f"run-{self._counter}"
             payload = {"run_id": spec.run_id, "goal": spec.goal}
             if spec.parent_run_id:
                 payload["parent_run_id"] = spec.parent_run_id
@@ -303,14 +331,15 @@ class RunManager:
     def submit_child(self, parent_run_id, intent_id, child_goal, child_steps,
                      child_capabilities, max_total_tokens=None) -> str:
         """Fan-out: build a child spec with narrowed capabilities. Children
-        never inherit allow_spawn — stripped here, denied by the monitor."""
-        caps = dict(child_capabilities or {})
+        never inherit allow_spawn — stripped here, denied by the monitor.
+
+        Review fixes: private keys never cross into a child (the monitor
+        refuses them at the spawn decision; this is the second door), and
+        a child of a budgeted parent that declares no grant of its own
+        inherits what the parent has left — it used to ride unbudgeted."""
+        caps = {k: v for k, v in (child_capabilities or {}).items()
+                if isinstance(k, str) and not k.startswith("_")}
         caps.pop("allow_spawn", None)
-        spec = RunSpec(goal=child_goal, capabilities=caps,
-                       steps=child_steps,
-                       run_id=f"{parent_run_id}.child-{intent_id}",
-                       max_total_tokens=max_total_tokens)
-        spec.parent_run_id = parent_run_id
         # M34-0: children inherit the causal root so one trace id
         # threads the whole spawned tree — at ANY depth, the child's
         # trace is the parent run's trace (read from the parent's
@@ -318,14 +347,26 @@ class RunManager:
         parent_trace = None
         parent_journal = os.path.join(self.runs_dir, parent_run_id,
                                       "journal.jsonl")
-        if os.path.isfile(parent_journal):
-            with open(parent_journal) as f:
-                for line in f:
-                    if not line.strip():
-                        continue
-                    rec = json.loads(line)
-                    if rec["type"] == "run.started":
-                        parent_trace = rec["payload"].get("trace_id")
+        parent_records = _read_journal(parent_journal) \
+            if os.path.isfile(parent_journal) else []
+        state = replay.fold(parent_records, parent_run_id)
+        started = (state["started"] or {}).get("payload") or {}
+        parent_trace = started.get("trace_id")
+        if caps.get("grant") is None:
+            with self._lock:
+                self.sysj.reload()
+                parent_caps = self._grants_for(
+                    parent_run_id, started.get("capabilities") or {})
+            inherited = remaining_grant(
+                parent_caps.get("grant"),
+                usage_from_records(parent_records, parent_run_id))
+            if inherited:
+                caps["grant"] = inherited
+        spec = RunSpec(goal=child_goal, capabilities=caps,
+                       steps=child_steps,
+                       run_id=f"{parent_run_id}.child-{intent_id}",
+                       max_total_tokens=max_total_tokens)
+        spec.parent_run_id = parent_run_id
         spec.trace_id = parent_trace or parent_run_id
         return self.submit(spec)
 
@@ -364,12 +405,14 @@ class RunManager:
         recorded responses for turns after the branch point; `steps` may
         supply a fresh script when the source never produced them (e.g. a
         budget cut)."""
+        # the id names a directory under runs/ — never a path
+        if not valid_run_id(source_run_id):
+            raise ValueError(f"not a plain run id: {source_run_id!r}")
         source_path = os.path.join(self.runs_dir, source_run_id,
                                    "journal.jsonl")
         if not os.path.exists(source_path):
             raise ValueError(f"unknown source run {source_run_id!r}")
-        with open(source_path) as f:
-            source = [json.loads(line) for line in f if line.strip()]
+        source = read_history(source_path)
         if not isinstance(from_seq, int) or from_seq < 0 \
                 or from_seq >= len(source):
             raise ValueError(f"from_seq {from_seq!r} outside source journal "
@@ -415,39 +458,98 @@ class RunManager:
             child_journal.close()
 
         # material state branches too: the child inherits the source's
-        # workspace as of the fork point (plain copy — POC COW)
+        # workspace as of the fork point (plain copy — POC COW). Symlinks
+        # are copied AS LINKS: following them would copy whatever they
+        # point at — possibly outside the workspace — into a child that
+        # may hold narrower capabilities than its parent.
         source_ws = os.path.join(self.runs_dir, source_run_id, "workspace")
         child_ws = os.path.join(self.runs_dir, child, "workspace")
         if os.path.isdir(source_ws):
-            shutil.copytree(source_ws, child_ws, dirs_exist_ok=True)
+            shutil.copytree(source_ws, child_ws, dirs_exist_ok=True,
+                            symlinks=True)
 
+        # The continuation is indexed from the branch point: the agent
+        # resumes at turn `prefix_turns`, so a script that starts at the
+        # branch point must answer turn `prefix_turns` with ITS first
+        # step (both used to be off by exactly the prefix's turns).
         spec = RunSpec(goal=child_goal, capabilities=capabilities,
                        model=CannedModel(steps if steps is not None
-                                         else remaining),
+                                         else remaining,
+                                         index_offset=prefix_turns),
                        run_id=child, max_total_tokens=max_total_tokens)
         spec.parent_run_id = source_run_id
         self.submit(spec)
-        self._fork_prefix_turns = getattr(self, "_fork_prefix_turns", {})
-        self._fork_prefix_turns[child] = prefix_turns
         return child
+
+    def _node_mode(self) -> str:
+        """The mode runs execute under: an explicit one, else the node's
+        journaled mode (the last transition wins)."""
+        if self.mode:
+            return self.mode
+        with self._lock:
+            return current_mode(self.sysj.records)
 
     def _applied_capabilities(self, spec: RunSpec) -> dict:
         """The spec's capabilities plus the run's journaled grant history
         (M6-4): grants are events; the journal is the authority. The reload
         shares the append lock — a concurrent reload truncating the shared
         records view would corrupt seq numbering."""
-        caps = dict(spec.capabilities)
         with self._lock:
             self.sysj.reload()
-            for rec in self.sysj.records:
-                payload = rec["payload"]
-                if rec["type"] == "grant.granted" \
-                        and payload.get("run_id") == spec.run_id:
-                    caps.update(payload.get("capabilities") or {})
-                elif rec["type"] == "grant.revoked" \
-                        and payload.get("run_id") == spec.run_id:
-                    caps.pop(payload.get("capability_key"), None)
+            return self._grants_for(spec.run_id, spec.capabilities)
+
+    def _grants_for(self, run_id: str, caps: dict) -> dict:
+        """`caps` plus the run's journaled grant history. The caller holds
+        self._lock (a concurrent reload swaps the records list)."""
+        caps = dict(caps or {})
+        for rec in self.sysj.records:
+            payload = rec["payload"]
+            if rec["type"] == "grant.granted" \
+                    and payload.get("run_id") == run_id:
+                caps.update(payload.get("capabilities") or {})
+            elif rec["type"] == "grant.revoked" \
+                    and payload.get("run_id") == run_id:
+                caps.pop(payload.get("capability_key"), None)
         return caps
+
+    def _check_run_id(self, spec: RunSpec) -> None:
+        """A run id names a directory, approval files and journal keys: it
+        must be a plain name. And an id that already belongs to a run is
+        only resubmitted for the same goal — a different goal on a finished
+        id would have "completed" by replaying the old run's answer."""
+        if not valid_run_id(spec.run_id):
+            raise ValueError(f"run id {spec.run_id!r} is not a plain name")
+        journal_path = os.path.join(self.runs_dir, spec.run_id,
+                                    "journal.jsonl")
+        if not os.path.isfile(journal_path):
+            return
+        state = replay.fold(read_history(journal_path), spec.run_id)
+        started = (state["started"] or {}).get("payload") or {}
+        if started and started.get("goal") != spec.goal:
+            raise ValueError(
+                f"run id {spec.run_id!r} already belongs to a run with "
+                f"goal {started.get('goal')!r}; resubmitting it with "
+                f"goal {spec.goal!r} is refused (it would have returned "
+                f"the old run's answer for the new goal)")
+
+    def _policy_check(self, spec: RunSpec) -> None:
+        """A run that names a policy pack is governed by that pack. An
+        unknown name used to be ignored with a note — the run then
+        executed under defaults its submitter never asked for. Fail
+        closed: the submission is refused, on the record."""
+        pack_name = (spec.capabilities or {}).get("policy_pack")
+        if not pack_name:
+            return
+        art = self.registry.by_name(pack_name)
+        if art is not None and art["kind"] == "policy":
+            return
+        reason = (f"run {spec.run_id!r} denied: policy pack "
+                  f"{pack_name!r} unknown or not a policy — a run that "
+                  f"names a policy is not run without it (fail-closed)")
+        self.sysj.append(API_REJECTED, {
+            "run_id": spec.run_id, "scope": "policy", "policy_pack": pack_name,
+            "reason": reason})
+        raise ValueError(reason)
 
     def _budget_check(self, spec) -> None:
         """M38-1: a run whose capabilities name a budget artifact is
@@ -459,13 +561,19 @@ class RunManager:
             return
         art = self.registry.by_name(budget_name)
         if art is None or art["kind"] != "budget":
-            return
+            # a run that names a budget is not spent against nothing
+            reason = (f"run {spec.run_id!r} denied: budget "
+                      f"{budget_name!r} unknown or not a budget "
+                      f"(fail-closed)")
+            self.sysj.append(QUOTA_EXCEEDED, {
+                "run_id": spec.run_id, "budget": budget_name,
+                "reason": reason})
+            raise ValueError(reason)
         from spend import project_spend, check_budget
         spend = project_spend(self.runs_dir)
         ok, reason = check_budget(spend["total"],
                                   dict(art["content"], name=budget_name))
         if not ok:
-            from protocol import QUOTA_EXCEEDED
             reason = f"run {spec.run_id!r} denied: {reason}"
             self.sysj.append(QUOTA_EXCEEDED, {
                 "run_id": spec.run_id, "budget": budget_name,
@@ -474,17 +582,17 @@ class RunManager:
 
     def _inject_policy(self, capabilities: dict) -> dict:
         """M25-1: resolve a run's `policy_pack` name into the pack's rules
-        (injected under private keys the pure monitor reads). Unverified
-        or unknown packs are ignored with a journaled note."""
+        (injected under private keys the pure monitor reads). An unknown
+        pack is refused at submission (_policy_check); should one still
+        get this far, the run fails rather than run under defaults."""
         pack_name = capabilities.get("policy_pack")
         if not pack_name:
             return capabilities
         caps = dict(capabilities)
         art = self.registry.by_name(pack_name)
         if art is None or art["kind"] != "policy":
-            caps["policy_note"] = (f"policy pack {pack_name!r} unknown "
-                                   "or not a policy — defaults apply")
-            return caps
+            raise ValueError(f"policy pack {pack_name!r} unknown or not a "
+                             f"policy — fail-closed")
         caps["_policy_rules"] = art["content"]["rules"]
         return caps
 
@@ -536,19 +644,14 @@ class RunManager:
         return resumed
 
     def _spec_from_journal(self, run_id):
-        """M26-2: rebuild a canned RunSpec from the journaled spec."""
-        import json
+        """M26-2: rebuild a canned RunSpec from the journaled spec. Reads
+        through compaction (a compacted journal keeps run.started only in
+        its snapshot summary)."""
         jp = os.path.join(self.runs_dir, run_id, "journal.jsonl")
         if not os.path.isfile(jp):
             return None
-        started = None
-        with open(jp) as f:
-            for line in f:
-                if not line.strip():
-                    continue
-                rec = json.loads(line)
-                if rec["type"] == "run.started":
-                    started = rec["payload"]
+        state = replay.fold(read_history(jp), run_id)
+        started = (state["started"] or {}).get("payload")
         if not started or not (started.get("spec") or {}).get("steps"):
             return None  # provider-model runs need the caller's model
         from model import CannedModel
@@ -592,12 +695,17 @@ class RunManager:
                 n += 1
                 run_id = f"{base}-{n}"
             self._allocated_run_ids.add(run_id)
-        readonly = manifest.get("readonly") is True
-        replay_source = None
-        if readonly:
-            replay_source = self._replayable_run(manifest, art, params)
         caps = {}
-        for key, val in manifest.get("capabilities_required", {}).items():
+        required = manifest.get("capabilities_required", {}) or {}
+        for key, val in required.items():
+            if caller_capabilities is not None and key == "allow_spawn" \
+                    and val:
+                # a workflow is its caller's delegate, and the right to
+                # spawn is never delegated (it used to pass the bool
+                # intersection like any other flag)
+                raise ValueError(
+                    f"workflow {manifest['name']!r} requires allow_spawn: "
+                    f"a workflow run never spawns")
             if caller_capabilities is None:
                 # operator trust: the direct API caller IS the operator
                 caps[key] = val
@@ -607,7 +715,21 @@ class RunManager:
             elif isinstance(val, bool):
                 caps[key] = bool(val and caller_capabilities.get(key))
             else:
-                caps[key] = val
+                # a number is a ceiling, a name or object is inherited
+                # only unchanged (it used to pass through as declared —
+                # a workflow could grant itself a grant, or spawn rights)
+                narrowed, why = narrow_capabilities(
+                    caller_capabilities, {key: val})
+                if why:
+                    raise ValueError(
+                        f"workflow {manifest['name']!r} exceeds what the "
+                        f"caller holds: {why}")
+                caps[key] = narrowed[key]
+        readonly = manifest.get("readonly") is True
+        replay_source = None
+        if readonly:
+            replay_source = self._replayable_run(
+                manifest, art, params, caps.get("allow_domains") or [])
         plan = _plan(manifest, params)
         if plan is not None:
             self.sysj.open()  # lazily-opened journal (M24 lesson)
@@ -630,19 +752,35 @@ class RunManager:
         spec.parent_run_id = parent_run_id
         return self.submit(spec)
 
-    def _replayable_run(self, manifest, art, params):
+    def _replayable_run(self, manifest, art, params, allow_domains=None):
         """M7-3: a prior finished run of this readonly workflow whose inputs
         are still fresh (every fetched source re-observes to the same hash
-        that was verified when it ran)."""
+        that was verified when it ran).
+
+        The freshness probe is a network read performed before any run is
+        admitted, so it is bound by the same grant the run would have: only
+        domains the workflow is allowed to fetch are contacted (review fix
+        — it used to fetch any URL the manifest named, ACL or not), and it
+        never creates a workspace."""
         import hashlib as _hashlib
+        from egress import compile_acl
         from effector import Effector
-        effector = Effector(self.runs_dir)
         urls = [i["url"] for step in manifest.get("steps", [])
                 if step.get("kind") == "intents"
                 for i in step.get("intents", [])
                 if i.get("kind") == "fetch_url"]
         if not urls:
             urls = [None]  # no fetches: nothing to go stale
+        allowed = sorted(set(allow_domains or []))
+        effector = Effector(self.runs_dir, makedirs=False,
+                            egress=compile_acl(allowed) if allowed
+                            else None)
+        if urls != [None]:
+            # a source outside the grant can never be checked for
+            # freshness — the run itself could never fetch it
+            if not allowed or \
+                    not all(effector.may_fetch(u) for u in urls):
+                return None
         cache_entries = [a["content"] for a in
                          self.registry.all("workflow_cache")
                          if a["content"].get("manifest_id")
@@ -705,21 +843,27 @@ class RunManager:
             tokens_in = tokens_out = 0
         else:
             run_dir = os.path.join(self.runs_dir, spec.run_id)
-            agent = Agent(
-                journal_path=os.path.join(run_dir, "journal.jsonl"),
-                run_id=spec.run_id,
-                goal=spec.goal,
-                capabilities=self._inject_policy(
-                    self._applied_capabilities(spec)),
-                model=spec.model,
-                workspace=os.path.join(run_dir, "workspace"),
-                clock=spec.clock,
-                max_turns=spec.max_turns,
-                max_total_tokens=spec.max_total_tokens,
-                read_roots=spec.capabilities.get("allow_read_paths") or [],
-                run_manager=self,
-                trace_id=getattr(spec, "trace_id", None))
+            agent = None
             try:
+                # one capability view for both doors: the read roots the
+                # monitor admits against are the ones the effector serves
+                applied = self._applied_capabilities(spec)
+                agent = Agent(
+                    journal_path=os.path.join(run_dir, "journal.jsonl"),
+                    run_id=spec.run_id,
+                    goal=spec.goal,
+                    capabilities=self._inject_policy(applied),
+                    model=spec.model,
+                    workspace=os.path.join(run_dir, "workspace"),
+                    clock=spec.clock,
+                    max_turns=spec.max_turns,
+                    max_total_tokens=spec.max_total_tokens,
+                    read_roots=applied.get("allow_read_paths") or [],
+                    run_manager=self,
+                    trace_id=getattr(spec, "trace_id", None),
+                    mode=self._node_mode(),
+                    device_bus=self.device_bus,
+                    update_state=self.update_state)
                 finished = agent.run()
                 if isinstance(finished, dict) and finished.get("__waiting__"):
                     if finished.get("parked"):
@@ -732,8 +876,14 @@ class RunManager:
                         answer = (f"waiting for approval: "
                                   f"{finished.get('intent_id')}")
                         outcome = "waiting"
+                elif not isinstance(finished, dict) or \
+                        not isinstance(finished.get("payload"), dict):
+                    answer = "run ended without a finished record"
+                    outcome = "failed"
                 else:
-                    answer = finished["payload"]["answer"]
+                    answer = finished["payload"].get("answer", "")
+                    if not isinstance(answer, str):
+                        answer = json.dumps(answer, sort_keys=True)
                     outcome = ("budget_exhausted" if "budget" in answer
                                else "finished")
                     if spec.job_kind == "workflow":
@@ -754,7 +904,7 @@ class RunManager:
                 answer = f"{type(e).__name__}: {e}"
                 outcome = "failed"
             tokens_in = tokens_out = 0
-            for rec in agent.journal.records:
+            for rec in (agent.journal.records if agent is not None else []):
                 if rec["type"] == "model.turn":
                     usage = rec["payload"].get("usage") or {}
                     tokens_in += int(usage.get("input_tokens") or 0)
@@ -801,7 +951,9 @@ class RunManager:
             job_id = spec.run_id
             started = finished_record = None
             last_checkpoint = None
-            for rec in journal.records:
+            # the whole history, compaction included: a compacted finished
+            # job must still read as finished, or it would train again
+            for rec in read_history(journal.path):
                 rtype, payload = rec["type"], rec["payload"]
                 if rtype == TRAIN_STARTED:
                     started = rec

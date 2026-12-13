@@ -60,24 +60,46 @@ impl Canon {
         }
     }
 
-    /// JSON string literal with the escapes canonicalize() requires.
-    /// Our payloads are controlled ASCII (ids, goals, kinds); anything
-    /// outside the safe set is rejected rather than escaped differently
-    /// than Python would.
+    /// One byte, as-is — the UTF-8 continuation bytes of a string
+    /// literal are not valid UTF-8 on their own, so `raw` cannot write
+    /// them.
+    pub fn byte(&mut self, b: u8) {
+        if self.len >= self.buf.len() {
+            self.overflow = true;
+            return;
+        }
+        self.buf[self.len] = b;
+        self.len += 1;
+    }
+
+    /// JSON string literal, written exactly as Python's canonicalize()
+    /// writes it (ensure_ascii=False): `"` and `\` escaped, the short
+    /// escapes \b \t \n \f \r, every other control character as \u00xx,
+    /// and everything else — non-ASCII included — as its own UTF-8 bytes.
+    ///
+    /// The text is NOT "controlled ASCII": the first live session's
+    /// final answer held a typographic dash, and the old writer stopped
+    /// right there, mid-string — the journal kept a record that was not
+    /// JSON, and the console said the chain verified. A string that
+    /// cannot be written whole is never written at all: the overflow
+    /// flag stands and the caller refuses the record.
     pub fn jstr(&mut self, s: &str) {
         self.raw("\"");
         for &b in s.as_bytes() {
             match b {
                 b'"' => self.raw("\\\""),
                 b'\\' => self.raw("\\\\"),
-                0x20..=0x7E => {
-                    let a = [b];
-                    self.raw(core::str::from_utf8(&a).unwrap_or("?"));
+                0x08 => self.raw("\\b"),
+                0x09 => self.raw("\\t"),
+                0x0A => self.raw("\\n"),
+                0x0C => self.raw("\\f"),
+                0x0D => self.raw("\\r"),
+                0x00..=0x1F => {
+                    self.raw("\\u00");
+                    let hx = crate::hex32(b as u32);
+                    self.raw(core::str::from_utf8(&hx[6..8]).unwrap_or("??"));
                 }
-                _ => {
-                    self.overflow = true; // refuse non-ASCII: byte-compat
-                    return;
-                }
+                _ => self.byte(b),
             }
         }
         self.raw("\"");
@@ -157,9 +179,11 @@ impl Record {
         c.raw(",\"type\":");
         c.jstr(self.rtype);
         c.raw(",\"v\":1}");
+        if !c.ok() {
+            return [0u8; 1024]; // does not fit: nothing, never a prefix
+        }
         let mut out = [0u8; 1024];
-        let n = core::cmp::min(c.len, out.len());
-        out[..n].copy_from_slice(&c.bytes()[..n]);
+        out[..c.len].copy_from_slice(&c.bytes()[..c.len]);
         out
     }
 
@@ -169,6 +193,14 @@ impl Record {
 
     /// The journal line: {"hash":…,"payload":…,"prev":…,"seq":…,"ts":…,
     /// "type":…,"v":1} — same body, hash first.
+    ///
+    /// Total (review fix): a record that does not fit the 1024-byte
+    /// line, or that carries a string which cannot be written whole,
+    /// yields n == 0 — the caller refuses it. The old path copied
+    /// `body[1..]` behind a 75-byte prefix without a bound (a panic for
+    /// every body of 951 bytes or more: the "refusing to truncate"
+    /// branch behind it could never be reached), and never looked at
+    /// Canon::ok().
     pub fn line<F: FnOnce(&mut Canon)>(
         &self,
         emit_payload: F,
@@ -191,6 +223,9 @@ impl Record {
             c.raw(",\"type\":");
             c.jstr(self.rtype);
             c.raw(",\"v\":1}");
+            if !c.ok() {
+                return ([0u8; 1024], 0, [0u32; 8]);
+            }
             blen = c.len;
             body[..c.len].copy_from_slice(&c.bytes()[..c.len]);
             digest = {
@@ -209,12 +244,13 @@ impl Record {
         }
         c.raw("\",");
         let mut line = [0u8; 1024];
-        let mut n = 0;
+        if !c.ok() || c.len + blen - 1 > line.len() {
+            return (line, 0, digest);
+        }
+        let n = c.len;
         line[..c.len].copy_from_slice(&c.bytes()[..c.len]);
-        n = c.len;
         line[n..n + blen - 1].copy_from_slice(&body[1..blen]); // skip '{'
-        n += blen - 1;
-        (line, n, digest)
+        (line, n + blen - 1, digest)
     }
 }
 

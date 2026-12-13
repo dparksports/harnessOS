@@ -1,0 +1,8 @@
+[package]
+name = "harnessos-metal-host-check"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Host build of the bare-metal kernel's pure contract (tools/host_contract.py)"
+
+[dependencies]

@@ -20,9 +20,9 @@ check, byte-granularity power-cut trials, the OS-tax measurement).
 | # | Criterion | Verdict | Evidence |
 |---|---|---|---|
 | 1.1 | Chain integrity survives crash at every record boundary | **holds** | M8 chaos matrix; `test_m8_*` |
-| 1.2 | Chain integrity survives cut at every BYTE offset | **holds (M51)** | `powercut.powercut_trials` — 3161 byte offsets on a fenced journal, all repaired, zero violations (`test_m51_edge`) |
+| 1.2 | Chain integrity survives cut at every BYTE offset | **holds (M51)** | `powercut.powercut_trials` with `chain_verifier` — every byte offset of a fenced journal (≈3.2k on the demo's journal) repairs to a chain (`test_m51_edge`). Code-review note: six of those offsets — a complete record with its newline lost — used to leave a journal the kernel appended ONTO, unresumable; fixed (the resume trials below fail on the old kernel for exactly those offsets) |
 | 1.3 | Torn multi-byte UTF-8 codepoint repairs | **holds (M51)** | kernel find #3 — `UnicodeDecodeError` was raised instead of repairing; fixed + tested via the byte trials |
-| 1.4 | No double execution of physical effects across crash/resume | **holds (M51)** | fencing: `effect.commit` (sync) precedes execution; committed-without-receipt supersedes; `fencing.modelcheck` exhaustively verifies V1–V3 at depths 1–3 (zero violations) |
+| 1.4 | No double execution of physical effects across crash/resume | **holds (M51)** | fencing: `effect.commit` (sync) precedes execution; committed-without-receipt supersedes; `fencing.modelcheck` exhaustively verifies V1–V3 at depths 1–3 (zero violations); **exercised** by `powercut.powercut_resume_trials` — cut while the actuator fires, resumed at every byte offset (2,596), fires counted across the cut: at all 454 offsets where the fence survived and the receipt was lost the resume superseded and did not fire. Until the code review this row rested on a check of journal *prefixes* that could not fail |
 | 1.5 | At-least-once for idempotent effects retained | **holds** | v1 resume semantics unchanged for `IDEMPOTENT_KINDS` |
 
 ## 2. The trusted base at the edge

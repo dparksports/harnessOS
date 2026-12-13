@@ -9,6 +9,17 @@ REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(REPO, "src"))
 
 
+def _outcomes(mgr):
+    """run_id -> outcome over the system journal's whole history (a
+    compaction archives its sched.completed records)."""
+    from ledger import read_history
+    if not os.path.isfile(mgr.sysj.path):
+        return {}
+    return {r["payload"]["run_id"]: r["payload"]["outcome"]
+            for r in read_history(mgr.sysj.path)
+            if r["type"] == "sched.completed"}
+
+
 def main():
     """Entry point for the module's CLI or demo."""
     from scheduler import RunManager
@@ -24,15 +35,9 @@ def main():
         run_id = mgr.run_workflow(args.workflow, params,
                                   parent_run_id="integration")
         mgr.run_all()
-        print(json.dumps({"run_id": run_id,
-                          "outcomes": mgr.run_all() if False else
-                          {r["payload"]["run_id"]: r["payload"]["outcome"]
-                           for r in mgr.sysj.records
-                           if r["type"] == "sched.completed"}}))
+        print(json.dumps({"run_id": run_id, "outcomes": _outcomes(mgr)}))
     elif args.command == "status":
-        outcomes = {r["payload"]["run_id"]: r["payload"]["outcome"]
-                    for r in mgr.sysj.records if r["type"] == "sched.completed"}
-        print(json.dumps(outcomes, indent=1))
+        print(json.dumps(_outcomes(mgr), indent=1))
     elif args.command == "metrics":
         from metrics import export_metrics
         print(export_metrics(args.runs_dir))

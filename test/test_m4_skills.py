@@ -49,8 +49,9 @@ class TestSkills(unittest.TestCase):
 
     def test_skill_invocation_executes_inner_steps(self):
         recs = self._run("caller", {"allow_skills": ["greet"]}, {"p1": "x.txt"})
+        # inner ids are unique per invocation: <invocation id>.<step number>
         inner = [r for r in recs if r["type"] == "intent.proposed"
-                 and r["payload"]["intent_id"] == "skill-greet.1"]
+                 and r["payload"]["intent_id"] == "intent-1.s1"]
         self.assertEqual(len(inner), 1)
         self.assertEqual(inner[0]["payload"]["intent"]["path"], "x.txt")
         skill_receipt = next(r for r in recs if r["type"] == "effect.executed"

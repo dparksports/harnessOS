@@ -15,6 +15,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from datetime import datetime, timezone
@@ -28,7 +29,12 @@ from registry import Registry  # noqa: E402
 from scheduler import RunManager, RunSpec  # noqa: E402
 
 BASE_MS = int(datetime(2026, 9, 26, tzinfo=timezone.utc).timestamp() * 1000)
-RUNS = os.path.join(REPO, "runs")
+# the demo's own project directory, emptied with it. It used to run in
+# the repository's shared runs/ and to clean only some of what it left:
+# from the second run on, a finished worker journal was still there, so
+# the "kill mid-training" beat cut nothing, the worker trained under a
+# suffixed id, and the run it reported on was the stale one.
+RUNS = tempfile.mkdtemp(prefix="harnessos-model-lifecycle-")
 WORKER = os.path.join(REPO, "demo", "train_worker.py")
 SPEC = {"input_dim": 1, "layers": [{"kind": "linear", "units": 1}], "seed": 7}
 OVER_BUDGET_SPEC = {"input_dim": 1,
@@ -64,10 +70,13 @@ def wait_for_checkpoint(train_run_id):
 
 
 def main():
-    for name in os.listdir(RUNS):
-        if name.startswith("model-lifecycle") or name.startswith("base-ml"):
-            shutil.rmtree(os.path.join(RUNS, name), ignore_errors=True)
+    try:
+        _run()
+    finally:
+        shutil.rmtree(RUNS, ignore_errors=True)
 
+
+def _run():
     registry = Registry(RUNS)
     registry.register("dataset", "ds-ml-base",
                       rows_for(lambda x: 2 * x + 1, 0.0, 1.0), "prep")
@@ -127,6 +136,9 @@ def main():
                              timeout=120)
     outcome = json.loads(resumed.stdout.strip().splitlines()[-1])
     assert outcome["outcome"] == "finished", outcome
+    # the run that resumed is the run that was cut: a fresh journal id
+    # here would mean the beat trained from scratch and proved nothing
+    assert outcome["run_id"] == train_run_id, (outcome, train_run_id)
 
     mgr2 = RunManager(RUNS, max_workers=1)
     mgr2.submit_train(parent_run_id="supervisor", intent_id="ref",
@@ -226,10 +238,12 @@ def main():
                   if line.strip()])
     train_records = journal_records(train_run_id)
     report = profile_journal(train_records)
+    was_resumed = any(r["type"] == "run.resumed" for r in train_records)
+    assert was_resumed, "the training run did not resume: nothing was cut"
     print(f"chains OK: registry + system journal verified; "
           f"train-run epochs journaled: "
           f"{sum(1 for r in train_records if r['type'] == 'train.epoch')}, "
-          f"resumed: {any(r['type'] == 'run.resumed' for r in train_records)}")
+          f"resumed: {was_resumed}")
     print("MODEL LIFECYCLE DEMO: PASS")
 
 

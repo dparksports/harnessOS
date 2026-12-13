@@ -15,6 +15,7 @@ TCB (intents arrive over the serial line). This daemon IS that process:
   intent, boot a fresh machine, feed the surviving journal back as
   PREFIX records (verified on metal), and let the agent continue.
 """
+import json
 import os
 import socket
 import subprocess
@@ -78,8 +79,13 @@ def extract(text: str):
     # return — which is exactly the point of feeding it back
     journal = [l[len("JOURNAL "):].rstrip("\r") for l in text.split("\n")
                if l.startswith("JOURNAL ")]
+    # "REFUSED" is reserved for a fed record that failed verification;
+    # "REJECTED"/"RECORD REFUSED" are the kernel refusing an input line
+    # or a record (too long, not UTF-8, too many words) — nothing is
+    # journaled for those, so the witness lines are the only trace
     witness = [l.rstrip("\r") for l in text.split("\n")
-               if l.startswith(("EFFECT", "DENIED", "REFUSED"))]
+               if l.startswith(("EFFECT", "DENIED", "REFUSED", "REJECTED",
+                                "RECORD REFUSED"))]
     return journal, witness
 
 
@@ -193,6 +199,31 @@ def run(proposer, goal, cut_after=None, log_path="live-agent.log"):
     return full, code, journal
 
 
+def verdict(journal):
+    """Host-side, under the Python contract: every JOURNAL line is JSON
+    and the records chain. The kernel's own "run finished" line is not
+    a verification — the first live session printed "chain verified on
+    metal" over a final record that was not JSON, and this script
+    echoed the console and exited 0."""
+    for path in ("src", os.path.join("tools")):
+        sys.path.insert(0, os.path.join(REPO, path))
+    from ledger import verify_chain
+    problems, records = [], []
+    for i, raw in enumerate(journal):
+        try:
+            records.append(json.loads(raw))
+        except ValueError as e:
+            problems.append(f"record {i} is not JSON ({e}): "
+                            f"{raw[-70:]!r}")
+    if not problems:
+        try:
+            verify_chain(records)
+        except Exception as e:  # noqa: BLE001 — the verdict reports it
+            problems.append(f"the journal does not chain under the "
+                            f"Python contract: {e}")
+    return problems
+
+
 if __name__ == "__main__":
     live = "--live" in sys.argv
     cut = None
@@ -210,3 +241,15 @@ if __name__ == "__main__":
     full, code, journal = run(proposer, goal, cut_after=cut, log_path=log)
     print(full)
     print(f"qemu exit: {code}  |  log: {log}")
+    problems = verdict(journal)
+    for problem in problems:
+        print("JOURNAL PROBLEM:", problem)
+    finished = any(line.startswith("run finished")
+                   for line in full.split("\n"))
+    ok = finished and not problems
+    print(f"LIVE SESSION: {'PASS' if ok else 'FAIL'} — "
+          + ("the run finished and its journal chains under the Python "
+             "contract" if ok else
+             "the run did not finish cleanly, or its journal does not "
+             "hold up under the Python contract"))
+    sys.exit(0 if ok else 1)

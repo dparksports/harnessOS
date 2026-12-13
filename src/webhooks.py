@@ -1,17 +1,31 @@
 """Webhook notifications (M17-1): journal events pushed to subscribers.
 Subscribers register with a URL and an event filter. Matching events are
-POSTed as JSON."""
+POSTed as JSON.
+
+Subscribers are http(s) endpoints, enforced at registration AND at
+delivery: urlopen also fetches file:// and ftp://, so whatever ends up in
+the registry file could otherwise turn a journal event into a local file
+read sent to a listener."""
 import json
 import os
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import urlparse
 from urllib.request import Request, urlopen
+
+
+def is_http_url(url) -> bool:
+    if not isinstance(url, str):
+        return False
+    parsed = urlparse(url)
+    return parsed.scheme in ("http", "https") and bool(parsed.netloc)
 
 
 class WebhookRegistry:
     def __init__(self, path):
         self.path = path
         self.subscribers = []
+        self.dead_letters = []
         self._load()
 
     def _load(self):
@@ -29,6 +43,8 @@ class WebhookRegistry:
                   f, indent=1)
 
     def register(self, url, event_types=None):
+        if not is_http_url(url):
+            raise ValueError("webhook subscriber url must be http(s)")
         entry = {"url": url, "event_types": event_types or ["*"]}
         self.subscribers.append(entry)
         self.save()
@@ -47,6 +63,14 @@ class WebhookRegistry:
                 continue
             delivered = False
             last_error = None
+            if not is_http_url(sub.get("url")):
+                # the registry file is data; re-check it at the door
+                dead.append({"event_type": event_type,
+                             "url": str(sub.get("url"))[:200],
+                             "payload": payload,
+                             "error": "subscriber url is not http(s)",
+                             "attempts": 0})
+                continue
             for attempt in range(max_retries):
                 try:
                     req = Request(sub["url"],

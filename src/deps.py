@@ -69,11 +69,6 @@ def topological_order(graph) -> list:
 
 def dependencies(graph, name) -> set:
     """Transitive parents: everything `name` was built from."""
-    reverse = {node: [] for node in graph}
-    for node, parents in graph.items():
-        for parent in parents:
-            reverse.setdefault(parent, []).append(node)
-    # walking "dependents of parents" is wrong; do a direct parent walk
     seen = set()
     stack = list(graph.get(name, []))
     while stack:

@@ -61,14 +61,17 @@ class TestHarnessCLI(unittest.TestCase):
         code, payload = run_cli(
             "--json", "--root", self.root, "run", "submit",
             "--goal", "say hello", "--cap", "allow_commands=true",
-            "--run-id", "op-1")
+            "--run-id", "op-1", "--stub")
         self.assertEqual(code, EXIT_OK)
         self.assertEqual(payload["outcome"], "finished")
         code, payload = run_cli("--json", "--root", self.root,
                                 "run", "status", "op-1")
         self.assertEqual(code, EXIT_OK)
         self.assertEqual(payload["outcome"], "finished")
-        self.assertEqual(payload["answer"], "done: say hello")
+        self.assertEqual(
+            payload["answer"],
+            "stub: nothing was executed for this goal "
+            "(no model or steps were supplied)")
         self.assertGreater(payload["tokens_in"], 0)
         code, payload = run_cli("--json", "--root", self.root,
                                 "run", "list", "--last", "5")
@@ -86,7 +89,7 @@ class TestHarnessCLI(unittest.TestCase):
     def test_journal_verify_and_tail(self):
         run_cli("--json", "--root", self.root, "init")
         run_cli("--json", "--root", self.root, "run", "submit",
-                "--goal", "verify me", "--run-id", "jv-1")
+                "--goal", "verify me", "--run-id", "jv-1", "--stub")
         code, payload = run_cli("--json", "--root", self.root,
                                 "journal", "verify")
         self.assertEqual(code, EXIT_OK)
@@ -116,7 +119,7 @@ class TestHarnessCLI(unittest.TestCase):
         code, payload = run_cli(
             "--json", "--root", self.root, "schedule", "add",
             "30 9 * * *", "morning report",
-            "--cap", "allow_commands=true", "--id", "morning")
+            "--cap", "allow_commands=true", "--id", "morning", "--stub")
         self.assertEqual(code, EXIT_OK)
         code, payload = run_cli("--json", "--root", self.root,
                                 "schedule", "ls")

@@ -2,6 +2,7 @@
 drives day-1, and a v0.1-era journal upgrades cleanly."""
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -21,11 +22,18 @@ class TestPackage(unittest.TestCase):
     """M30-0: the version lives in exactly one place."""
 
     def test_version_single_sourced(self):
+        """The version is read from harness_meta everywhere. This test
+        used to assert the literal "3.0.0" — a second copy of the value
+        it was checking — while the README said v2026.10.5.12 and the
+        changelog v2026.10.5.1: three surfaces, three versions, all
+        "passing". It also asserts the release takes the next tag number:
+        the repository's tags run to v2026.10.5.51, so a release numbered
+        .12 or a "post" on it would sort below releases that exist."""
         from harness_meta import __version__
-        self.assertEqual(__version__, "3.0.0")
+        self.assertRegex(__version__, r"^\d{4}\.\d+\.\d+(\.\d+)?(\.post\d+)?$")
         # pyproject reads it dynamically (no second version literal)
         with open(os.path.join(REPO, "pyproject.toml")) as f:
-            self.assertNotIn('version = "3.', f.read())
+            self.assertNotIn('\nversion = "', f.read())
         # the CLI reports it
         import io
         import contextlib
@@ -34,40 +42,108 @@ class TestPackage(unittest.TestCase):
         with contextlib.redirect_stdout(buf):
             code = main(["--version"])
         self.assertEqual(code, EXIT_OK)
-        self.assertEqual(buf.getvalue().strip(), "3.0.0")
+        self.assertEqual(buf.getvalue().strip(), __version__)
+        # and so do the docs: the README's status line and the
+        # changelog's TOP entry
+        with open(os.path.join(REPO, "README.md"), encoding="utf-8") as f:
+            self.assertIn(f"**Status: v{__version__} ", f.read())
+        with open(os.path.join(REPO, "CHANGELOG.md"), encoding="utf-8") as f:
+            changelog = f.read()
+        top = re.search(r"^## (\S+)", changelog, re.M).group(1)
+        self.assertEqual(top, f"v{__version__}")
 
 
 class TestInstallSmoke(unittest.TestCase):
     """M30-2: build, install into a fresh venv, drive day-1 through the
-    INSTALLED harness script."""
+    INSTALLED harness script.
+
+    Hygiene: nothing is ever installed into the interpreter running
+    this suite. The wheel is built with `pip wheel --no-build-isolation`
+    (which only READS the ambient build backend), and the wheel itself
+    is installed into a throwaway venv created in this test's temp dir.
+    That venv deliberately has NO system site packages: day-1 must run
+    on the wheel alone (the kernel is stdlib-only; model.py imports
+    requests lazily), so a wheel that silently misses modules fails
+    here loudly instead of being rescued by the host environment."""
+
+    # the [project] table (PEP 621 metadata) needs setuptools>=61
+    MIN_BUILD_SETUPTOOLS = 61
+
+    @classmethod
+    def _bin(cls, venv_dir, name):
+        """Path to an executable inside a venv, Windows-aware (the
+        suite runs there too)."""
+        sub = "Scripts" if os.name == "nt" else "bin"
+        return os.path.join(venv_dir, sub,
+                            name + (".exe" if os.name == "nt" else ""))
+
+    @classmethod
+    def _build_interpreter(cls):
+        """An interpreter whose setuptools can build this project.
+
+        `pip wheel --no-build-isolation` uses the AMBIENT setuptools, so
+        a too-old one would choke on the [project] table. We must not
+        upgrade the interpreter running the suite; if that interpreter's
+        setuptools predates PEP 621 support, build inside a throwaway
+        venv instead (upgrading THAT venv needs the network once — it
+        never touches the host)."""
+        try:
+            import setuptools
+            major = int(setuptools.__version__.split(".")[0])
+        except (ImportError, ValueError):
+            major = 0
+        if major >= cls.MIN_BUILD_SETUPTOOLS:
+            return sys.executable
+        build_venv = os.path.join(cls.tmp.name, "build-venv")
+        venv.create(build_venv, with_pip=True)
+        upgrade = subprocess.run(
+            [cls._bin(build_venv, "python"), "-m", "pip", "install", "-q",
+             "--no-input", f"setuptools>={cls.MIN_BUILD_SETUPTOOLS}",
+             "wheel"],
+            capture_output=True, text=True, timeout=300)
+        if upgrade.returncode != 0:
+            raise AssertionError(
+                f"could not provision a build venv (setuptools "
+                f"{setuptools.__version__ if major else 'missing'} here, "
+                f">{cls.MIN_BUILD_SETUPTOOLS} needed):\n"
+                f"{upgrade.stderr[-800:]}")
+        return cls._bin(build_venv, "python")
 
     @classmethod
     def setUpClass(cls):
         cls.tmp = tempfile.TemporaryDirectory()
+        pip_ok = subprocess.run(
+            [sys.executable, "-m", "pip", "--version"],
+            capture_output=True, text=True, timeout=60)
+        if pip_ok.returncode != 0:
+            raise unittest.SkipTest(
+                f"pip unavailable in {sys.executable}: cannot build or "
+                f"install the wheel for the install-smoke test")
         dist = os.path.join(cls.tmp.name, "dist")
-        # the build backend needs setuptools>=61 for [project] metadata
-        subprocess.run([sys.executable, "-m", "pip", "install", "-q",
-                        "--no-input", "setuptools>=61", "wheel"],
-                       capture_output=True, text=True, timeout=300)
         build = subprocess.run(
-            [sys.executable, "-m", "pip", "wheel", "--no-deps",
+            [cls._build_interpreter(), "-m", "pip", "wheel", "--no-deps",
              "--no-build-isolation", "-w", dist, REPO],
-            capture_output=True, text=True, timeout=300)
+            capture_output=True, text=True, timeout=600)
         if build.returncode != 0:
             raise AssertionError(f"wheel build failed:\n{build.stderr[-800:]}")
         wheels = [f for f in os.listdir(dist) if f.endswith(".whl")]
+        if not wheels:
+            raise AssertionError("wheel build produced no wheel")
         cls.wheel = os.path.join(dist, wheels[0])
         cls.venv_dir = os.path.join(cls.tmp.name, "venv")
-        venv.create(cls.venv_dir, with_pip=True,
-                    system_site_packages=True)  # numpy/requests from host
+        venv.create(cls.venv_dir, with_pip=True)
         install = subprocess.run(
-            [os.path.join(cls.venv_dir, "bin", "pip"), "install",
+            [cls._bin(cls.venv_dir, "python"), "-m", "pip", "install",
              "--no-deps", "--no-index", cls.wheel],
             capture_output=True, text=True, timeout=300)
         if install.returncode != 0:
             raise AssertionError(
                 f"install failed:\n{install.stderr[-800:]}")
-        cls.harness = os.path.join(cls.venv_dir, "bin", "harness")
+        cls.harness = cls._bin(cls.venv_dir, "harness")
+        if not os.path.exists(cls.harness):
+            raise AssertionError(
+                f"the installed venv has no harness script at "
+                f"{cls.harness}")
 
     @classmethod
     def tearDownClass(cls):
@@ -82,7 +158,9 @@ class TestInstallSmoke(unittest.TestCase):
     def test_installed_script_reports_the_version(self):
         proc = subprocess.run([self.harness, "--version"],
                               capture_output=True, text=True, timeout=30)
-        self.assertEqual(proc.stdout.strip(), "3.0.0")
+        from harness_meta import __version__
+        self.assertEqual(proc.stdout.strip(), __version__,
+                         f"harness --version failed: {proc.stderr[-400:]}")
 
     def test_day1_flow_through_installed_script(self):
         root = os.path.join(self.tmp.name, "project")
@@ -91,7 +169,7 @@ class TestInstallSmoke(unittest.TestCase):
         self.assertEqual(payload["status"], "initialized")
         code, payload = self._harness(
             "--root", root, "run", "submit", "--goal", "installed day one",
-            "--run-id", "d1")
+            "--run-id", "d1", "--stub")
         self.assertEqual(code, 0)
         self.assertEqual(payload["outcome"], "finished")
         code, payload = self._harness("--root", root, "receipt", "d1")
@@ -102,7 +180,7 @@ class TestInstallSmoke(unittest.TestCase):
         self.assertIn("all journals verified", payload["seal"])
         code, payload = self._harness(
             "--root", root, "schedule", "add", "0 9 * * *", "morning",
-            "--id", "m1")
+            "--id", "m1", "--stub")
         self.assertEqual(code, 0)
         code, payload = self._harness("--root", root, "schedule", "ls")
         self.assertIn("m1", payload["schedules"])

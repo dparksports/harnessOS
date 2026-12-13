@@ -13,10 +13,25 @@ import os
 import shutil
 from datetime import datetime, timezone
 
-from ledger import LogicalClock
-from protocol import canonicalize
+from ledger import read_history
+from protocol import canonicalize, valid_run_id
 
 AGENT_KIND = "agent"
+
+
+def _sandbox_path(runs_dir, name, suffix="") -> str:
+    """The scenario sandbox path for an agent name. The name lands in
+    rmtree/makedirs targets, so it must be a plain name (review fix: a
+    name like '../..' or '/tmp/x' used to resolve outside runs_dir and
+    delete whatever lived there) and the resolved path must stay inside
+    the scenarios directory."""
+    if not isinstance(name, str) or not valid_run_id(name):
+        raise ValueError(f"not a plain agent name: {name!r}")
+    root = os.path.abspath(os.path.join(runs_dir, "scenarios"))
+    path = os.path.abspath(os.path.join(root, f"{name}{suffix}"))
+    if os.path.commonpath([root, path]) != root:
+        raise ValueError(f"agent {name!r} escapes the scenario sandbox")
+    return path
 
 
 def validate_agent(content):
@@ -70,6 +85,8 @@ def content_sha(content):
 
 def resolve_agent(registry, name, params=None, run_id=None):
     """Resolve a deployed agent artifact into a governed RunSpec."""
+    if not isinstance(name, str) or not valid_run_id(name):
+        raise ValueError(f"not a plain agent name: {name!r}")
     art = registry.by_name(name)
     if art is None or art["kind"] != AGENT_KIND:
         raise ValueError(f"unknown agent {name!r}")
@@ -118,7 +135,9 @@ def run_scenario_suite(runs_dir, registry, name, timeout_hint=None):
         raise ValueError(f"unknown agent {name!r}")
     content = art["content"]
     from scheduler import RunManager
-    sandbox_root = os.path.join(runs_dir, "scenarios", name)
+    # validated + contained: this path is about to be removed and
+    # recreated, so it must be exactly the sandbox this suite owns
+    sandbox_root = _sandbox_path(runs_dir, name)
     # proof isolation: every suite runs from a clean slate — a reused
     # case journal would resume the PREVIOUS version's run
     shutil.rmtree(sandbox_root, ignore_errors=True)
@@ -137,8 +156,7 @@ def run_scenario_suite(runs_dir, registry, name, timeout_hint=None):
         jp = os.path.join(sandbox_root, case_id, "under-test",
                           "journal.jsonl")
         if os.path.isfile(jp):
-            with open(jp) as f:
-                records = [json.loads(line) for line in f if line.strip()]
+            records = read_history(jp)
         denied = any(r["type"] == "intent.denied" for r in records)
         expect = scenario["expect"]
         expected_outcome = {"finished": "finished", "denied": "finished",
@@ -166,11 +184,12 @@ def deploy(runs_dir, registry, name, content, deployer="author") -> dict:
     deploy — changed behavior cannot skip its proof. Returns the
     deployment record."""
     validate_agent(content)
-    from scheduler import RunManager  # sandbox runs need a runs dir
+    if not isinstance(name, str) or not valid_run_id(name):
+        raise ValueError(f"not a plain agent name: {name!r}")
     # the scenarios execute against a sandbox registry containing ONLY
     # this agent — the proof must not lean on the deploying project
     from registry import Registry
-    sandbox = os.path.join(runs_dir, "scenarios", f"{name}-registry")
+    sandbox = _sandbox_path(runs_dir, name, "-registry")
     sandbox_registry = Registry(sandbox)
     sandbox_registry.register(AGENT_KIND, name, content, "author")
     report = run_scenario_suite(runs_dir, sandbox_registry, name)
@@ -195,7 +214,7 @@ def deploy(runs_dir, registry, name, content, deployer="author") -> dict:
 
 def _record_version(runs_dir, name, stamped_content):
     from registry import Registry
-    index_path = os.path.join(runs_dir, "scenarios", f"{name}-versions")
+    index_path = _sandbox_path(runs_dir, name, "-versions")
     index_registry = Registry(index_path)
     prior = index_registry.by_name(f"{name}:versions")
     history = (prior["content"]["versions"] if prior else [])
@@ -206,7 +225,9 @@ def _record_version(runs_dir, name, stamped_content):
 
 def versions(runs_dir, name) -> list:
     from registry import Registry
-    index_path = os.path.join(runs_dir, "scenarios", f"{name}-versions")
+    if not isinstance(name, str) or not valid_run_id(name):
+        raise ValueError(f"not a plain agent name: {name!r}")
+    index_path = _sandbox_path(runs_dir, name, "-versions")
     index_registry = Registry(index_path)
     art = index_registry.by_name(f"{name}:versions")
     if art is None:

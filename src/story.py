@@ -6,9 +6,18 @@ asked, what was done, what was refused, what a human approved, what it
 cost, and whether the seal holds. `sentence` turns an explain_decision
 result into one honest sentence. No jargon crosses this module's
 boundary — every string a reader sees is plain language.
+
+Review fix: the receipt's seal is earned, not assumed. When the
+journal's path is known, verification runs through ledger.read_history
+— the WHOLE history, compaction archives included and each archive
+checked against the digest its snapshot binds — so a compacted journal
+verifies only when every archived record is present and unaltered.
+Without the path, a compacted journal cannot be verified and the
+receipt says exactly that instead of guessing.
 """
 
-from ledger import verify_chain
+from ledger import Ledger, read_history, verify_chain
+from protocol import JOURNAL_SNAPSHOT
 
 
 def _intent_detail(intent):
@@ -113,8 +122,39 @@ def render_story(records, run_id):
     return lines
 
 
-def render_receipt(records, run_id):
-    """The trust receipt: an auditable summary with the seal."""
+def _seal(records, run_id, journal_path):
+    """The honest seal: verified only when the chain — and every
+    compaction archive behind it — actually checks out. With a path,
+    that is exactly ledger.Ledger.verify_file: the live chain verifies
+    as a chain and read_history digest-checks every archive. The
+    expanded history itself is history, not one chain — verifying it
+    with verify_chain would distrust an honestly compacted journal."""
+    try:
+        if journal_path is not None:
+            Ledger.verify_file(journal_path)
+        else:
+            if any(r.get("type") == JOURNAL_SNAPSHOT for r in records):
+                return ("incomplete: the journal was compacted; verify "
+                        "it by passing the journal's path")
+            verify_chain([r for r in records
+                          if r.get("payload", {}).get("run_id") == run_id])
+        return ("verified: every record chains to the last; nothing was "
+                "altered after the fact")
+    except Exception as e:  # noqa: BLE001 — the receipt reports
+        return f"BROKEN: {e}"
+
+
+def render_receipt(records, run_id, journal_path=None):
+    """The trust receipt: an auditable summary with the seal.
+
+    journal_path (optional): the run journal's path on disk. When given,
+    the receipt is computed over the run's FULL history (compaction
+    archives expanded) and the seal covers the archives too."""
+    if journal_path is not None:
+        try:
+            records = read_history(journal_path)
+        except Exception:  # noqa: BLE001 — the seal below reports it
+            pass
     goal = outcome = None
     actions, refusals, approvals, story_records = [], [], [], 0
     tokens_in = tokens_out = 0
@@ -142,14 +182,7 @@ def render_receipt(records, run_id):
                 tokens_in += int(usage.get("input_tokens") or 0)
                 tokens_out += int(usage.get("output_tokens") or 0)
             cost += float(usage.get("cost_usd") or 0.0)
-    seal_error = None
-    try:
-        verify_chain([r for r in records
-                      if r.get("payload", {}).get("run_id") == run_id])
-        seal = "verified: every record chains to the last; nothing was "
-        seal += "altered after the fact"
-    except Exception as e:  # noqa: BLE001 — the receipt reports
-        seal = f"BROKEN: {e}"
+    seal = _seal(records, run_id, journal_path)
     return {"run_id": run_id, "goal": goal, "outcome": outcome,
             "actions": actions, "refusals": refusals,
             "human_approvals": approvals,

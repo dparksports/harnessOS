@@ -154,8 +154,10 @@ class TestPeerCrashDrill(unittest.TestCase):
         job = d.claim()
         self.assertIsNotNone(job)
         self.assertEqual(job["job_id"], "drill-job")
-        # recovery: the stale claim returns to pending
-        self.assertEqual(d.requeue_stale(), 1)
+        # a fresh claim is NOT stale: a live worker may still be running
+        self.assertEqual(d.requeue_stale(), 0)
+        # recovery: the (provably abandoned) claim returns to pending
+        self.assertEqual(d.requeue_stale(max_age_s=0), 1)
         # worker two claims and finishes it
         PeerWorker(self.root, self.b, name="beta").work_one()
         self.assertEqual(self.fleet.poll(self.a, job_id)["outcome"],
@@ -165,7 +167,7 @@ class TestPeerCrashDrill(unittest.TestCase):
         received = [r for r in sysj if r["type"] == "dispatch.received"]
         self.assertEqual(len(received), 1)
         # and requeue is idempotent once the result exists
-        self.assertEqual(d.requeue_stale(), 0)
+        self.assertEqual(d.requeue_stale(max_age_s=0), 0)
         verify_chain(self.fleet._manager(self.a).sysj.records)
 
 
