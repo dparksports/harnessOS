@@ -8,11 +8,17 @@ line are held to it by `test/test_m30_ship.py`.
 ## v2026.10.5.52 — the code-review fixes
 
 Numbering: the repository's tags already run v2026.10.5.1 through
-v2026.10.5.51 — .13 through .50 sit on three commits outside main's
-history (readiness probes and the LTS mark), .51 on the M51 commit —
-with no entries below; this release takes the next number rather than
-post-releasing over tags that exist, and what those tags cut is not
-reconstructed here.
+v2026.10.5.51. .12 through .50 — thirty-nine tags — sit on four
+commits from 2026-10-06 that no branch contains: a second, different
+"Milestone 51" (metrics v2), the readiness probe, the LTS mark, and
+one batch commit titled "Milestones 54–65" (idempotency keys,
+dead-letter replay, nested workflows, timeouts, budget alerts, model
+retirement), which carries .27 through .50. Tag v2026.10.5.12
+therefore points at different code than the M51 entry below it. .51
+is on main's M51 commit. This release takes the next number rather
+than post-releasing over tags that exist. That line has no entries
+here and has not been reviewed; whether it is ported forward or
+retired is an open decision (docs/AUDIT.md, limitation 17).
 
 An independent review of the codebase found defects in every layer —
 the kernel, the platform modules, the operator surface, the packaging,

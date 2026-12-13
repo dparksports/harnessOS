@@ -13,9 +13,10 @@ usage error, 2 failure.
 ## Startup
 
 1. `python3 -m venv .venv && .venv/bin/pip install -r requirements.txt`
-2. `bash scripts/test.sh` — the full suite (662 tests on the reviewing
-   machine; two of them are tracked as flaky on shared CI runners and
-   are excluded there by `tools/ci_suite.py`, which prints the list)
+2. `bash scripts/test.sh` — the full suite (664 tests on the reviewing
+   machine; two are tracked as flaky on shared CI runners and are
+   excluded there by `tools/ci_suite.py`, which runs 662 and prints
+   the list)
 3. `python3 demo/three_beats.py` — smoke test
 4. `harness init` — a new project: config, `runs/`, a sample workflow,
    a first schedule

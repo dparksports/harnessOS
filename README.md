@@ -139,7 +139,7 @@ PROGRESS.md        build journal — what shipped, what it proved
 CHANGELOG.md       releases, newest first; docs/AUDIT.md is the findings register
 prompts/           P0–P6: the self-contained prompt chain that built this repo
 src/               protocol, ledger, monitor, effector, agent loop, model seam, CLI
-test/              the suite: 662 tests, 151 of them regression tests for the code review
+test/              the suite: 664 tests (662 in CI), 151 of them for the code review
 demo/              three_beats.py — real SIGKILL, real resume; one demo per milestone
 docs/              infographics (SVG), findings register, runbook, ADRs
 tools/             oracle.py, host_contract.py, ci_suite.py, verify_attestation.py

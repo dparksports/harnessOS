@@ -192,10 +192,12 @@ not verify:
     does complete it (`powercut.powercut_resume_trials`); the port does
     not carry that part of SPEC v3. `metal/tools/powercut.py` reports
     when a cut leaves one, and skips the decision check for that run.
-13. **The GitHub workflow was edited, not run.** The suite it invokes
-    passed on the reviewing machine (`tools/ci_suite.py`, 662 tests,
-    macOS, Python 3.9); ubuntu and windows runners, Python 3.12, and the
-    new `kernel-host-contract` job have not executed it.
+13. **The GitHub workflow had not run on a runner when this release
+    was tagged.** What it invokes passed on the reviewing machine
+    (`tools/ci_suite.py`, 662 of the suite's 664 tests; macOS, Python
+    3.9); the pull request carrying the release is the first run on
+    ubuntu and windows runners, Python 3.12, and of the new
+    `kernel-host-contract` job.
 14. **The suite's two tracked exclusions** (the m29 soak's
     compaction-merge boundary and the m1 wall-clock parallel-speedup
     bound) still run only outside CI.
@@ -206,3 +208,13 @@ not verify:
 16. **Self-review is not external review.** Every fix above was made and
     checked by the same reviewer who found it; the regression tests are
     the evidence, not the reviewer's word.
+17. **Thirty-nine published tags sit on a line no branch contains.**
+    `v2026.10.5.12` through `v2026.10.5.50` point at four commits from
+    2026-10-06, forked from the code before this review: a different
+    "Milestone 51" (metrics v2), the readiness probe, the LTS mark and
+    one batch commit titled "Milestones 54–65" — about 1,340 lines
+    (idempotency keys, dead-letter replay, nested workflows, timeouts,
+    budget alerts, model retirement). None of it was reviewed, it
+    carries the defects this review fixed in main, and the tag
+    `v2026.10.5.12` names different code than the changelog's M51
+    entry. Porting it forward or retiring the tags is undecided.
