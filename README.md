@@ -402,6 +402,8 @@ power-cut drills cut the real durable medium.
 3. **Capabilities, not ambient authority** — an agent can do only what its grant says, and refusals are first-class records.
 4. **Effects need a receipt** — nothing side-effecting happens outside the journal.
 
-## License
+---
 
-[Apache License 2.0](LICENSE) — © 2026 Dan Park.
+Copyright © 2026 Dan Park.
+Released under the [Apache License 2.0](LICENSE).
+Made with ❤️ in California.
