@@ -112,9 +112,9 @@ SPEC.md            frozen protocol (the contract)
 PROGRESS.md        build journal — what shipped, what it proved
 prompts/           P0–P6: the self-contained prompt chain that built this repo
 src/               protocol, ledger, monitor, effector, agent loop, model seam, CLI
-test/              25-test suite (chain integrity, decisions, resume, determinism)
-demo/              three-beats.py — real SIGKILL, real resume
-docs/              infographics (SVG)
+test/              91 test files, ~510 tests (chain integrity, decisions, resume, determinism, every milestone)
+demo/              three-beats.py — real SIGKILL, real resume (plus one demo per milestone)
+docs/              infographics, ADRs, runbooks, screenshots
 ```
 
 ## v0.2 — real model, new syscalls, pass-by-reference
@@ -379,21 +379,52 @@ QEMU (TCG) as the reference machine — **no firmware, no bootloader**
 - **Day 14** — CI: ubuntu runs the full suite + the oracle + the drill
   in QEMU; windows runs the M51 tests + the metal build. Screenshots of
   every day: `docs/screenshots/day*.png`.
+- **Day 15** — the live-agent line: a real model (glm-5.3 via the
+  coding-plan API) drove both kernels through the same seam — the Python
+  kernel completed an autonomous run and the metal kernel drove the
+  bare-metal image over the serial line, including the power-cut beat.
+  Evidence: `docs/screenshots/day15-*.png`.
 
 Re-scope, recorded honestly: the dev rig's journal persistence is the
 serial line itself (host-captured); the virtio-blk driver remains on
 the G2 ladder — nothing in the protocol depends on it, and the
 power-cut drills cut the real durable medium.
 
-## Roadmap
+## Roadmap (as drawn at M0 — everything on it has since shipped)
 
 ![Roadmap](docs/roadmap.svg)
 
-- **M0 (done)** — ledger protocol, monitor, effector, kill-and-resume, audit trail.
-- **v0.2** — real model behind the seam; file/shell/fetch tools; pass-by-reference context (artifact store + handles, never raw dumps).
-- **v0.3** — concurrency: DAG fan-out, budgets (tokens / GPU-hours), token profiler.
-- **v0.4** — the believe pipe: untrusted tool output is a *claim*; verification turns claims into *facts*; quarantine + human approval queue.
-- **v0.5** — model subsystem: registry, eval gates, adapter-based fine-tuning (copy-on-write on frozen base models), multi-base composition.
+This was the original M0-era plan; every item on it is implemented today —
+**v0.2** (real model, tools, pass-by-reference), **v0.3** (fan-out, budgets,
+profiler), **v0.4** (the believe pipe), **v0.5** (model subsystem) — plus
+some forty further milestones through M51 (the sections above), the
+H-series metal line, and Day 15's live-model sessions.
+
+**Designed but not yet built** — the honest gap list:
+
+- **Milestone 52, the readiness probe** (`GET /v1/ready` running the doctor,
+  503-with-findings when unfit): fully specified as a prompt chain in
+  `prompts/m52/`, with no implementation in `src/` yet. The release it would
+  tag (v2026.10.5.13) does not exist.
+- **The hypervisor plane** (`docs/adr/ADR-0010-the-hypervisor-plane.md`):
+  a designed delivery sequence — pinned node image, WASM effector class,
+  harness-as-PID-1 node VM, micro-VM spike, host-mediated fenced effects —
+  none of which exists in the tree yet.
+- **The virtio-blk driver** on the metal side (the "G2 ladder"): the dev rig's
+  journal persistence is the serial line, and nothing in the protocol depends
+  on a block device yet.
+
+## Privacy & network
+
+By default everything runs offline: the default model is `CannedModel`
+(deterministic, no network), and `fetch_url` is denied unless the run's
+capabilities grant the domain (`allow_domains`, default-deny). Network egress
+happens in exactly two cases, both operator-configured: a real model behind
+the seam (`--model real` with `HARNESSOS_MODEL_BASE_URL` /
+`HARNESSOS_MODEL_API_KEY` / `HARNESSOS_MODEL_NAME` — your prompt and context
+text go to that endpoint), and explicitly granted `fetch_url` domains, whose
+responses are journaled as claims and verified before they reach the model.
+There is no telemetry.
 
 ## Design principles
 
