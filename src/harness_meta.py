@@ -12,4 +12,4 @@ v2026.10.5.51 — .12 through .50 on four commits no branch contains —
 so the code review's fixes take .52, the next number anyone can claim.
 """
 
-__version__ = "2026.10.5.52"
+__version__ = "2026.12.27.1"

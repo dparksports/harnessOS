@@ -11,7 +11,7 @@ journaled durably. The result: every side effect is attributable to a capability
 grant, every refusal is on the record, and any run can be killed and resumed
 exactly where it left off.
 
-**Status: v2026.10.5.52 (Milestone 51 + the code-review fixes)** —
+**Status: v2026.12.27.1 (Milestone 51 + the code-review fixes)** —
 52 milestones designed, 51 implemented and published on the calendar
 line: kernel, platform, federation, learning, social OS, grand
 integration, debt retirement, living models, the always-on OS, the

@@ -5,6 +5,18 @@ discipline is at the bottom. The version itself lives in
 `src/harness_meta.py`; this file's top entry and the README's status
 line are held to it by `test/test_m30_ship.py`.
 
+## v2026.12.27.1 — merge of review-fixes
+
+Merges the `review-fixes` branch (v2026.10.5.52 code-review fixes, CI
+workflow updates, and docs corrections) into `main`, consolidates the
+README H-series metal timeline (Day 0–15 + post-review note), and
+standardizes the Apache 2.0 license notice. No journal migrations.
+
+Verified locally:
+- `tools/ci_suite.py`: 662/662 tests PASS (2 tracked exclusions)
+- `tools/host_contract.py`: PASS (28 records, 32 paths)
+- `tools/metal_verify.py metal/day2-boot.log`: PASS (2 records)
+
 ## v2026.10.5.52 — the code-review fixes
 
 Numbering: the repository's tags already run v2026.10.5.1 through

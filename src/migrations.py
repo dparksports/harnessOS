@@ -135,6 +135,7 @@ RELEASE_MIGRATIONS = [
     {"release": "v0.2.0", "migrations": ["backfill-usage"]},
     {"release": "v3.0.0", "migrations": []},
     {"release": "v2026.10.5.52", "migrations": []},
+    {"release": "v2026.12.27.1", "migrations": []},
 ]
 
 
