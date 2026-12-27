@@ -41,8 +41,8 @@ _READ_CHUNK = 1 << 20
 try:
     import fcntl
 
-    def _lock_fd(fd) -> None:
-        fcntl.flock(fd, fcntl.LOCK_EX)
+    def _lock_fd(fd, shared: bool = False) -> None:
+        fcntl.flock(fd, fcntl.LOCK_SH if shared else fcntl.LOCK_EX)
 
     def _unlock_fd(fd) -> None:
         fcntl.flock(fd, fcntl.LOCK_UN)
@@ -56,7 +56,9 @@ except ImportError:  # win32: byte-range lock — see module docstring
     # it, the lock stays a correct mutex — only that byte is guarded.)
     _LOCK_BYTE = 0x4000_0000
 
-    def _lock_fd(fd) -> None:
+    def _lock_fd(fd, shared: bool = False) -> None:
+        if shared:
+            return
         os.lseek(fd, _LOCK_BYTE, os.SEEK_SET)
         msvcrt.locking(fd, msvcrt.LK_LOCK, 1)
 
@@ -101,9 +103,10 @@ def wall_clock() -> str:
 
 class Ledger:
     def __init__(self, path: str, clock=None, durability: str = "fsync",
-                 window_ms: float = 50.0):
+                 window_ms: float = 50.0, read_only: bool = False):
         self.path = path
         self.clock = clock or wall_clock
+        self.read_only = bool(read_only)
         self.fd = None
         self.records = []
         self._known_size = 0
@@ -127,6 +130,27 @@ class Ledger:
     def _open_locked(self) -> "Ledger":
         if self.fd is not None:
             return self
+        if self.read_only:
+            flags = os.O_RDONLY
+            if hasattr(os, "O_BINARY"):
+                flags |= os.O_BINARY
+            try:
+                self.fd = os.open(self.path, flags)
+            except FileNotFoundError:
+                self.records = []
+                self._known_size = 0
+                return self
+            try:
+                _lock_fd(self.fd, shared=True)
+                try:
+                    self._load()
+                finally:
+                    _unlock_fd(self.fd)
+            except BaseException:
+                os.close(self.fd)
+                self.fd = None
+                raise
+            return self
         parent = os.path.dirname(os.path.abspath(self.path))
         os.makedirs(parent, exist_ok=True)
         # O_APPEND is load-bearing: multiple Ledger instances (and
@@ -143,7 +167,7 @@ class Ledger:
             flags |= os.O_BINARY
         self.fd = os.open(self.path, flags, 0o644)
         try:
-            _lock_fd(self.fd)
+            _lock_fd(self.fd, shared=self.read_only)
             try:
                 self._load()
             finally:
@@ -163,7 +187,7 @@ class Ledger:
         with self._lock:
             if self.fd is None:
                 return self
-            _lock_fd(self.fd)
+            _lock_fd(self.fd, shared=self.read_only)
             try:
                 self._load()
             finally:
@@ -173,7 +197,7 @@ class Ledger:
     def close(self) -> None:
         with self._lock:
             if self.fd is not None:
-                if self._unsynced:
+                if not self.read_only and self._unsynced:
                     os.fsync(self.fd)
                     self._unsynced = 0
                 os.close(self.fd)
@@ -187,6 +211,8 @@ class Ledger:
         "window" it is the explicit boundary an operator or a fencing
         commit calls before trusting the journal."""
         with self._lock:
+            if self.read_only:
+                return len(self.records)
             if self.fd is not None and self._unsynced:
                 os.fsync(self.fd)
                 self._unsynced = 0
@@ -207,6 +233,8 @@ class Ledger:
 
     def append(self, type: str, payload: dict, sync: bool = False) -> dict:
         with self._lock:
+            if self.read_only:
+                raise PermissionError("cannot append to a read-only ledger")
             if self.fd is None:
                 raise ValueError("ledger is not open")
             # M22-4: secret-shaped strings are redacted on write, so the
@@ -298,12 +326,14 @@ class Ledger:
             # Repair to the last full line; verify_chain judges the rest.
             last_nl = data.rfind(b"\n")
             keep = last_nl + 1 if last_nl >= 0 else 0
-            os.ftruncate(self.fd, keep)
-            os.fsync(self.fd)
+            if not self.read_only:
+                os.ftruncate(self.fd, keep)
+                os.fsync(self.fd)
             data = data[:keep]
             size = keep
             text = data.decode("utf-8")
-            print(f"[ledger] warning: truncated torn tail at offset "
+            action = "skipped" if self.read_only else "truncated"
+            print(f"[ledger] warning: {action} torn tail at offset "
                   f"{keep} (partial codepoint)", file=os.sys.stderr)
         offset = 0
         lines = text.split("\n")
@@ -323,11 +353,13 @@ class Ledger:
             except (json.JSONDecodeError, ValueError) as e:
                 if offset + len(line.encode("utf-8")) >= size:
                     # torn tail: crash mid-write; truncate to last good
-                    os.ftruncate(self.fd, offset)
-                    os.fsync(self.fd)
+                    if not self.read_only:
+                        os.ftruncate(self.fd, offset)
+                        os.fsync(self.fd)
                     size = offset
                     torn = True
-                    print(f"[ledger] warning: truncated torn tail at "
+                    action = "skipped" if self.read_only else "truncated"
+                    print(f"[ledger] warning: {action} torn tail at "
                           f"offset {offset}", file=os.sys.stderr)
                     break
                 raise ChainError(
@@ -337,11 +369,12 @@ class Ledger:
         if not torn and not data.endswith(b"\n"):
             # the last record is whole but its newline never landed: add
             # it, or the next append would be written onto the same line
-            os.write(self.fd, b"\n")
-            os.fsync(self.fd)
-            size += 1
-            print("[ledger] warning: terminated an unterminated final "
-                  "record", file=os.sys.stderr)
+            if not self.read_only:
+                os.write(self.fd, b"\n")
+                os.fsync(self.fd)
+                size += 1
+                print("[ledger] warning: terminated an unterminated final "
+                      "record", file=os.sys.stderr)
         self._known_size = size
         verify_chain(self.records)
 

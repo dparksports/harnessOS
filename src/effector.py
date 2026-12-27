@@ -68,19 +68,43 @@ def _text(data: bytes) -> str:
 class Effector:
     def __init__(self, workspace: str, read_roots=None, run_manager=None,
                  egress=None, device_bus=None, update_state=None,
-                 env_passthrough=None, makedirs=True):
+                 env_passthrough=None, makedirs=True,
+                 run_as_user=None, run_as_group=None,
+                 execution_mode: str = "direct"):
         self.workspace = os.path.abspath(workspace)
         self.read_roots = [os.path.abspath(r) for r in (read_roots or [])]
         self.run_manager = run_manager
         self.egress = egress            # compiled ACL (dict) or None
         self.device_bus = device_bus    # SimBus or real driver, or None
         self.update_state = update_state  # A/B slot state path, or None
+        self.run_as_user = run_as_user
+        self.run_as_group = run_as_group
+        self.execution_mode = execution_mode
         # environment variables a governed subprocess may see even though
         # their names look credential-bearing (an explicit operator grant)
         self.env_passthrough = set(env_passthrough or [])
         if makedirs:
             os.makedirs(self.workspace, exist_ok=True)
             os.makedirs(self.path_in_workspace(ARTIFACT_DIR), exist_ok=True)
+
+    def _execution_context(self) -> dict:
+        """Explicit execution-identity metadata recorded on run_command
+        receipts (issue #3). Direct submits run under the caller's OS
+        identity; worker-backed submits record the configured identity.
+        Per-capability re-elevation is intentionally not enabled yet."""
+        ctx = {
+            "mode": self.execution_mode,
+            "elevations": [],
+        }
+        if hasattr(os, "geteuid"):
+            ctx["uid"] = os.geteuid()
+        if hasattr(os, "getegid"):
+            ctx["gid"] = os.getegid()
+        if self.run_as_user is not None:
+            ctx["run_as_user"] = self.run_as_user
+        if self.run_as_group is not None:
+            ctx["run_as_group"] = self.run_as_group
+        return ctx
 
     # -- containment ------------------------------------------------------
 
@@ -549,14 +573,24 @@ class Effector:
                 not all(isinstance(a, str) for a in argv):
             return {"kind": "run_command",
                     "error": "run_command requires a non-empty argv of strings"}
+        exec_ctx = self._execution_context()
+        popen_kwargs = {
+            "cwd": self.workspace,
+            "stdout": subprocess.PIPE,
+            "stderr": subprocess.PIPE,
+            "env": self._child_env(),
+            "start_new_session": (os.name != "nt"),
+        }
+        if os.name != "nt":
+            if self.run_as_user is not None:
+                popen_kwargs["user"] = self.run_as_user
+            if self.run_as_group is not None:
+                popen_kwargs["group"] = self.run_as_group
         try:
-            proc = subprocess.Popen(
-                argv, cwd=self.workspace,
-                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                env=self._child_env(),
-                start_new_session=(os.name != "nt"))
+            proc = subprocess.Popen(argv, **popen_kwargs)
         except OSError as e:
             return {"kind": "run_command", "argv": argv,
+                    "execution_context": exec_ctx,
                     "error": f"spawn failed: {e}"}
         try:
             out_b, err_b = proc.communicate(timeout=COMMAND_TIMEOUT_S)
@@ -567,13 +601,15 @@ class Effector:
             except (subprocess.TimeoutExpired, OSError, ValueError):
                 out_b, err_b = b"", b""
             return {"kind": "run_command", "argv": argv,
+                    "execution_context": exec_ctx,
                     "error": f"timeout after {COMMAND_TIMEOUT_S}s"}
         # lenient UTF-8: undecodable output used to raise out of the
         # effector AFTER the command had already run
         stdout, stderr = _text(out_b or b""), _text(err_b or b"")
         receipt = {"kind": "run_command", "argv": argv,
                    "stdout_ref": None, "stderr_ref": None,
-                   "exit_code": proc.returncode}
+                   "exit_code": proc.returncode,
+                   "execution_context": exec_ctx}
         if stdout:
             receipt["stdout_ref"] = self._save_artifact(intent_id, "stdout", stdout)
             receipt["stdout_bytes"] = len(stdout.encode("utf-8"))

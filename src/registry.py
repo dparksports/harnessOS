@@ -25,12 +25,16 @@ ARTIFACT_KINDS = frozenset({
 
 
 class Registry:
-    def __init__(self, runs_dir: str, signing_key: str = None):
+    def __init__(self, runs_dir: str, signing_key: str = None,
+                 read_only: bool = False):
         self.runs_dir = os.path.abspath(runs_dir)
         self.signing_key = signing_key
-        os.makedirs(self.runs_dir, exist_ok=True)
+        self.read_only = bool(read_only)
+        if not self.read_only:
+            os.makedirs(self.runs_dir, exist_ok=True)
         self.journal = Ledger(
-            os.path.join(self.runs_dir, "registry.journal.jsonl"))
+            os.path.join(self.runs_dir, "registry.journal.jsonl"),
+            read_only=self.read_only)
         self._lock = threading.Lock()
         self._open = False
         self._store_dir = os.path.join(self.runs_dir, "artifact-store")

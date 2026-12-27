@@ -21,14 +21,18 @@ from protocol import WATCH_ERROR
 
 class WatchLoop:
     def __init__(self, runs_dir, manager=None, quiet_hours=None,
-                 maintenance_every=0, gossip_dir=None, node_name=None):
+                 maintenance_every=0, gossip_dir=None, node_name=None,
+                 socket_path=None, socket_groups=None, require_seat=False,
+                 seat_checker=None):
         """maintenance_every: run the auto-maintenance cycle every N
         ticks (0 disables). gossip_dir: when set, the maintenance phase
         also runs the M31-3 learning loop — publish verified learning,
-        re-verify and import arrivals."""
+        re-verify and import arrivals. socket_path: optional POSIX
+        AF_UNIX decision socket (issue #2), disabled when None."""
         from scheduler import RunManager
         from schedules import ScheduleRunner
         from triggers import TriggerRegistry
+        self.runs_dir = runs_dir
         self.manager = manager or RunManager(runs_dir, max_workers=2)
         self.schedules = ScheduleRunner(runs_dir, self.manager,
                                         quiet_hours=quiet_hours)
@@ -36,6 +40,11 @@ class WatchLoop:
         self.maintenance_every = maintenance_every
         self.gossip_dir = gossip_dir
         self.node_name = node_name
+        self.socket_path = socket_path
+        self.socket_groups = socket_groups
+        self.require_seat = require_seat
+        self.seat_checker = seat_checker
+        self._broker_socket = None
         self.last_gossip = None
         self.last_retention = None
         self.errors = []  # the last few phase failures, for operators
@@ -94,10 +103,29 @@ class WatchLoop:
                         self.manager.runs_dir.rstrip("/"))))
         return self.errors[failed_before:]
 
+    def _start_socket(self):
+        if self.socket_path and self._broker_socket is None:
+            from broker_socket import BrokerSocketServer
+            self._broker_socket = BrokerSocketServer(
+                self.runs_dir, self.socket_path,
+                allowed_groups=self.socket_groups,
+                require_seat=self.require_seat,
+                seat_checker=self.seat_checker,
+            ).start()
+
+    def _stop_socket(self):
+        if self._broker_socket is not None:
+            self._broker_socket.stop()
+            self._broker_socket = None
+
     def run_forever(self, interval_s: float = 1.0):
-        while not self._stop.is_set():
-            self.tick()
-            self._stop.wait(interval_s)
+        self._start_socket()
+        try:
+            while not self._stop.is_set():
+                self.tick()
+                self._stop.wait(interval_s)
+        finally:
+            self._stop_socket()
 
     def start(self):
         """Run the loop in a daemon thread."""
@@ -107,4 +135,5 @@ class WatchLoop:
 
     def stop(self, timeout: float = 5.0):
         self._stop.set()
+        self._stop_socket()
         return self._stop.wait(timeout)

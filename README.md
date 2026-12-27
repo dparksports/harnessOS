@@ -43,6 +43,18 @@ boundaries of the design, and no test here covers them:
   not that it is true. The believe pipe never verifies a local claim
   from a federated one.
 - **The HTTP surface is plaintext localhost with bearer auth.**
+- **Broker socket & unprivileged worker (opt-in, POSIX).** Read-only CLI
+  commands (`run list`, `journal query`, `dashboard`, `search`) now open
+  journals with `O_RDONLY` and never create or repair files. For desktop
+  consumers, `harness watch --socket /run/harnessos/broker.sock
+  [--socket-group <grp>] [--require-seat]` exposes `LIST`, `READ`, and
+  `DECIDE` over `AF_UNIX` with peer-credential authentication
+  (`SO_PEERCRED` on Linux, `LOCAL_PEERCRED` on macOS/BSD), preserving
+  single-writer decisions and failing closed when unauthorized or when
+  `--require-seat` has no seat checker. `Effector` records explicit
+  `execution_context` metadata (`mode`, `uid`, `gid`, `elevations: []`)
+  on `run_command` receipts and accepts opt-in `run_as_user` /
+  `run_as_group` on POSIX; per-capability re-elevation remains deferred.
 
 ## Quickstart (the operator console)
 

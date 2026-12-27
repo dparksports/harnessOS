@@ -212,7 +212,7 @@ class RunManager:
 
     def __init__(self, runs_dir, max_workers=1, project=None,
                  project_quota_tokens=None, mode=None, device_bus=None,
-                 update_state=None):
+                 update_state=None, read_only: bool = False):
         if project:
             base = os.path.join(runs_dir, "projects", project)
         else:
@@ -220,8 +220,11 @@ class RunManager:
         self.runs_dir = os.path.abspath(base)
         self.project = project
         self.project_quota_tokens = project_quota_tokens
-        os.makedirs(self.runs_dir, exist_ok=True)
-        self.sysj = Ledger(os.path.join(self.runs_dir, "system.journal.jsonl"))
+        self.read_only = bool(read_only)
+        if not self.read_only:
+            os.makedirs(self.runs_dir, exist_ok=True)
+        self.sysj = Ledger(os.path.join(self.runs_dir, "system.journal.jsonl"),
+                           read_only=self.read_only)
         self.max_workers = max_workers
         self._lock = threading.Lock()
         self._id_lock = threading.Lock()
@@ -241,7 +244,7 @@ class RunManager:
     @property
     def registry(self) -> Registry:
         if self._registry is None:
-            self._registry = Registry(self.runs_dir)
+            self._registry = Registry(self.runs_dir, read_only=self.read_only)
         return self._registry
 
     def _train_finished(self, run_id: str) -> bool:

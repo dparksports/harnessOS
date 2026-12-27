@@ -51,6 +51,11 @@ def _manager(args):
     return RunManager(_runs_dir(args), max_workers=2)
 
 
+def _ro_manager(args):
+    from scheduler import RunManager
+    return RunManager(_runs_dir(args), max_workers=1, read_only=True)
+
+
 def _parse_cap(value):
     v = value.split("=", 1)[1]
     if v in ("true", "false"):
@@ -201,9 +206,9 @@ def cmd_run_submit(args):
 
 
 def _completed(args, run_id=None, last=None):
-    """sched.completed payloads from the system journal, which is lazily
-    opened — open and re-read from disk before scanning."""
-    mgr = _manager(args)
+    """sched.completed payloads from the system journal, opened read-only
+    so non-root consumers can list/inspect runs without O_RDWR."""
+    mgr = _ro_manager(args)
     mgr.sysj.open()
     mgr.sysj.reload()
     rows = [r["payload"] for r in mgr.sysj.records
@@ -365,7 +370,7 @@ def cmd_metrics(args):
 
 def cmd_dashboard(args):
     from auto import improvement_dashboard
-    return improvement_dashboard(_runs_dir(args), _manager(args).registry)
+    return improvement_dashboard(_runs_dir(args), _ro_manager(args).registry)
 
 
 # -- operations ------------------------------------------------------------
@@ -417,13 +422,19 @@ def cmd_schedule_rm(args):
 
 def cmd_watch(args):
     from watch import WatchLoop
-    loop = WatchLoop(_runs_dir(args), manager=_manager(args))
+    loop = WatchLoop(_runs_dir(args), manager=_manager(args),
+                     socket_path=args.socket,
+                     socket_groups=args.socket_group,
+                     require_seat=args.require_seat)
     if args.once:
         # --now anchors the tick's clock (epoch ms); default is wall time
         failed = loop.tick(now_ms=args.now)
         return {"ticked": True, "now": args.now,
                 "phase_errors": failed}
-    print("watching: schedules, triggers, parked runs (Ctrl-C to stop)")
+    msg = "watching: schedules, triggers, parked runs (Ctrl-C to stop)"
+    if args.socket:
+        msg += f" | socket: {args.socket}"
+    print(msg)
     try:
         loop.run_forever(interval_s=args.interval)
     except KeyboardInterrupt:
@@ -731,7 +742,7 @@ def cmd_journal_query(args):
         raise UsageError(f"no journal at {journal_path}")
     with open(journal_path) as f:
         records = [json.loads(line) for line in f if line.strip()]
-    index = index_for_journal(journal_path, _manager(args).registry)
+    index = index_for_journal(journal_path, _ro_manager(args).registry)
     payload_has = {}
     for pair in args.has or []:
         if "=" not in pair:
@@ -962,7 +973,7 @@ def cmd_tour(args):
           "`harness init` starts your real project.")
     return {"stops": len(stops), "completed": True}
 def cmd_search(args):
-    return {"results": _manager(args).registry.search(args.query,
+    return {"results": _ro_manager(args).registry.search(args.query,
                                                       kind=args.kind)}
 def cmd_audit_export(args):
     from merkle import audit_export
@@ -1111,6 +1122,12 @@ def build_parser():
     sp.add_argument("--interval", type=float, default=1.0)
     sp.add_argument("--now", type=int, default=None,
                     help="anchor the tick clock (epoch ms)")
+    sp.add_argument("--socket", default=None,
+                    help="serve the broker decision socket at this Unix path")
+    sp.add_argument("--socket-group", action="append", default=None,
+                    help="group name/gid allowed to connect (repeatable)")
+    sp.add_argument("--require-seat", action="store_true",
+                    help="fail closed on DECIDE unless a seat checker permits it")
     sp.set_defaults(fn=cmd_watch)
 
     sub.add_parser("backup").set_defaults(fn=cmd_backup)
