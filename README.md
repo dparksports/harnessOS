@@ -380,9 +380,9 @@ The OS meets the edge, as protocol (SPEC v3, additive; ADR-0009):
   kernel finds fixed on the way); `python demo/edge_demo.py` is
   host-agnostic evidence.
 
-## H-series — the metal line (Day 0–14): a witnessed first boot
+## H-series — the metal line (Day 0–15): a witnessed first boot
 
-A second implementation of the frozen SPEC grew on this repo in fourteen
+A second implementation of the frozen SPEC grew on this repo in fifteen
 witnessed days, developed and proven on a Windows 11 Home 26H2 rig with
 QEMU (TCG) as the reference machine — **no firmware, no bootloader**
 (ADR-0010/0011's boot protocol, made flesh):
@@ -419,7 +419,8 @@ QEMU (TCG) as the reference machine — **no firmware, no bootloader**
   coding-plan API) drove both kernels through the same seam — the Python
   kernel completed an autonomous run and the metal kernel drove the
   bare-metal image over the serial line, including the power-cut beat.
-  Evidence: `docs/screenshots/day15-*.png`.
+  Evidence: `docs/screenshots/day15-*.png` (see the post-review note
+  below for the defect found in `metal/live-metal-session.log`).
 - **After the code review** — what the committed logs did and did not
   show. `metal/day57-drive.log` and `metal/live-agent-rehearsal.log` hold
   up: byte-canonical, chaining, and every decision is the real loop's
