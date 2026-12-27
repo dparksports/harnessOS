@@ -13,6 +13,9 @@ GENESIS_PREV = "0" * 64
 # these govern what enters the model context, not what is recorded.
 INLINE_LIMIT = 2048   # bodies at or under this stay inline in receipts
 PREVIEW_CHARS = 256   # handle-based bodies expose this many chars as preview
+# Handle bodies live in this directory INSIDE the run workspace. It is the
+# effector's store: agents read handles, they never write the store.
+ARTIFACT_DIR = "artifacts"
 
 # Record types
 RUN_STARTED = "run.started"
@@ -91,6 +94,16 @@ NODE_MODE = "node.mode"                # the degradation ladder transition
 UPDATE_APPLIED = "update.applied"      # A/B slot flip (self-update as an effect)
 UPDATE_ROLLED_BACK = "update.rolled_back"
 
+# Lifecycle record types (M42 + review): the trash ledger is append-only —
+# aging is a record, never a rewrite of the ledger itself
+ARTIFACT_TRASHED = "artifact.trashed"    # content moved to recoverable trash
+ARTIFACT_RESTORED = "artifact.restored"  # content moved back from trash
+TRASH_PURGED = "trash.purged"            # aged trash entries forgotten
+
+# Always-on record types (review)
+WEBHOOK_NONCE = "webhook.nonce"          # an accepted webhook delivery (replay guard)
+WATCH_ERROR = "watch.error"              # an isolated watch-loop failure
+
 RECORD_TYPES = frozenset({
     RUN_STARTED, RUN_RESUMED, RUN_SPAWNED, MODEL_TURN,
     INTENT_PROPOSED, INTENT_ADMITTED, INTENT_DENIED,
@@ -108,7 +121,20 @@ RECORD_TYPES = frozenset({
     DISPATCH_SENT, DISPATCH_RECEIVED, API_REJECTED, WORKFLOW_PLAN,
     EFFECT_COMMIT, EFFECT_SUPERSEDED, NODE_MODE,
     UPDATE_APPLIED, UPDATE_ROLLED_BACK,
+    ARTIFACT_TRASHED, ARTIFACT_RESTORED, TRASH_PURGED,
+    WEBHOOK_NONCE, WATCH_ERROR,
 })
+
+# Run ids become directory names, approval file names and lineage keys —
+# they must be plain names (no separators, no traversal), like path
+# components.
+_RUN_ID = __import__("re").compile(r"[A-Za-z0-9._@ +{}\[\]-]+\Z")
+
+
+def valid_run_id(run_id) -> bool:
+    """True for a plain, traversal-free run id (fork sources, submit ids)."""
+    return isinstance(run_id, str) and bool(run_id) and len(run_id) <= 128 \
+        and not run_id.startswith(".") and bool(_RUN_ID.match(run_id))
 
 
 def claim_id(source_kind: str, source_ref: str, content: str) -> str:
@@ -130,16 +156,39 @@ INTENT_KINDS = frozenset({
 })
 
 
+def _plain_str(intent, field) -> bool:
+    return isinstance(intent.get(field), str) and bool(intent.get(field))
+
+
+def _count(value) -> bool:
+    """A non-negative integer (bools are not counts)."""
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
+
 def validate_intent(intent) -> None:
-    """Shape-check any intent kind (used by the model response parser)."""
+    """Shape-check any intent kind (used by the model response parser AND
+    by the agent loop before proposing — a malformed intent is denied on
+    the record rather than reaching the effector)."""
     if not isinstance(intent, dict):
         raise ValueError("intent must be an object")
     kind = intent.get("kind")
     if kind not in INTENT_KINDS:
         raise ValueError(f"unknown intent kind: {kind!r}")
     if kind in ("write_file", "read_file"):
-        if not isinstance(intent.get("path"), str) or not intent.get("path"):
+        if not _plain_str(intent, "path"):
             raise ValueError(f"{kind} requires a non-empty path")
+    if kind == "write_file" and "content" in intent and \
+            not isinstance(intent["content"], str):
+        raise ValueError("write_file content must be a string")
+    if kind == "read_file":
+        for field in ("offset", "length"):
+            if field in intent and intent[field] is not None and \
+                    not _count(intent[field]):
+                raise ValueError(f"read_file {field} must be a non-negative "
+                                 f"integer")
+    if kind == "list_dir" and "path" in intent and \
+            not isinstance(intent["path"], str):
+        raise ValueError("list_dir path must be a string")
     if kind == "run_command":
         argv = intent.get("argv")
         if not isinstance(argv, list) or not argv or \
@@ -149,18 +198,27 @@ def validate_intent(intent) -> None:
         if not isinstance(intent.get("url"), str) or not intent.get("url"):
             raise ValueError("fetch_url requires a url")
     if kind == "spawn_run":
-        if not isinstance(intent.get("child_goal"), str) or \
-                not intent.get("child_goal"):
+        if not _plain_str(intent, "child_goal"):
             raise ValueError("spawn_run requires child_goal")
         if not isinstance(intent.get("child_capabilities"), dict):
             raise ValueError("spawn_run requires child_capabilities")
+        if "child_steps" in intent and not isinstance(intent["child_steps"], list):
+            raise ValueError("spawn_run child_steps must be a list")
+        if intent.get("child_max_total_tokens") is not None and \
+                not _count(intent["child_max_total_tokens"]):
+            raise ValueError("spawn_run child_max_total_tokens must be a "
+                             "non-negative integer")
     if kind in ("train.start", "train.finetune"):
-        if not isinstance(intent.get("dataset_name"), str) or \
-                not intent.get("dataset_name"):
+        if not _plain_str(intent, "dataset_name"):
             raise ValueError(f"{kind} requires dataset_name")
-        if not isinstance(intent.get("model_name") or
-                          intent.get("adapter_name"), str):
-            raise ValueError(f"{kind} requires model_name or adapter_name")
+        # the effector reads exactly these names — require them explicitly
+        if kind == "train.start" and not _plain_str(intent, "model_name"):
+            raise ValueError("train.start requires model_name")
+        if kind == "train.finetune" and (not _plain_str(intent, "adapter_name")
+                                         or not _plain_str(intent,
+                                                           "parent_name")):
+            raise ValueError("train.finetune requires adapter_name and "
+                             "parent_name")
     if kind == "train.start" and not isinstance(intent.get("spec"), dict):
         raise ValueError("train.start requires a spec object")
     if kind == "train.finetune" and \
@@ -168,28 +226,33 @@ def validate_intent(intent) -> None:
         raise ValueError("train.finetune requires suite_name")
     if kind == "eval.run":
         for field in ("model_name", "suite_name"):
-            if not isinstance(intent.get(field), str) or not intent.get(field):
+            if not _plain_str(intent, field):
                 raise ValueError(f"eval.run requires {field}")
     if kind in ("model.infer", "model.route"):
         if "x" not in intent:
             raise ValueError(f"{kind} requires x")
         name_field = "model_name" if kind == "model.infer" else "router_name"
-        if not isinstance(intent.get(name_field), str) or \
-                not intent.get(name_field):
+        if not _plain_str(intent, name_field):
             raise ValueError(f"{kind} requires {name_field}")
+        x = intent["x"]
+        values = x if isinstance(x, list) else [x]
+        if not values or not all(isinstance(v, (int, float))
+                                 and not isinstance(v, bool) for v in values):
+            raise ValueError(f"{kind} requires a numeric x")
     if kind == "memory.recall":
-        if not isinstance(intent.get("query"), str) or not intent.get("query"):
+        if not _plain_str(intent, "query"):
             raise ValueError("memory.recall requires a query")
     if kind == "skill.run":
-        if not isinstance(intent.get("skill_name"), str) or \
-                not intent.get("skill_name"):
+        if not _plain_str(intent, "skill_name"):
             raise ValueError("skill.run requires skill_name")
         if not isinstance(intent.get("params"), dict):
             raise ValueError("skill.run requires a params object")
     if kind == "run.fork":
-        if not isinstance(intent.get("source_run_id"), str) or \
-                not intent.get("source_run_id"):
+        if not _plain_str(intent, "source_run_id"):
             raise ValueError("run.fork requires source_run_id")
+        if not valid_run_id(intent["source_run_id"]):
+            # the id names a directory under runs/ — never a path
+            raise ValueError("run.fork source_run_id must be a plain run id")
         if not isinstance(intent.get("from_seq"), int) or \
                 isinstance(intent.get("from_seq"), bool):
             raise ValueError("run.fork requires an integer from_seq")
@@ -198,31 +261,43 @@ def validate_intent(intent) -> None:
         raise ValueError("package.install requires a package object")
     if kind == "agent.negotiate":
         for field in ("target_agent", "task_description"):
-            if not isinstance(intent.get(field), str) or not intent.get(field):
+            if not _plain_str(intent, field):
                 raise ValueError(f"agent.negotiate requires {field}")
     if kind == "agent.message":
         for field in ("target_agent", "message"):
-            if not isinstance(intent.get(field), str) or not intent.get(field):
+            if not _plain_str(intent, field):
                 raise ValueError(f"agent.message requires {field}")
     if kind == "run.wait":
-        if not isinstance(intent.get("event"), str) or not intent.get("event"):
+        if not _plain_str(intent, "event"):
             raise ValueError("run.wait requires a non-empty event name")
     if kind == "model.merge":
-        for field in ("base_name", "merged_name", "suite_name"):
-            if not isinstance(intent.get(field), str) or not intent.get(field):
-                raise ValueError(f"model.merge requires {field}")
+        # exactly what the effector reads: merged_name and >= 2 adapters are
+        # required; suite_name (the gate) and weights are optional
+        if not _plain_str(intent, "merged_name"):
+            raise ValueError("model.merge requires merged_name")
         adapters = intent.get("adapter_names")
-        if not isinstance(adapters, list) or len(adapters) < 2:
+        if not isinstance(adapters, list) or len(adapters) < 2 or \
+                not all(isinstance(a, str) and a for a in adapters):
             raise ValueError("model.merge requires >= 2 adapter_names")
+        if "suite_name" in intent and intent["suite_name"] is not None and \
+                not _plain_str(intent, "suite_name"):
+            raise ValueError("model.merge suite_name must be a non-empty string")
+        weights = intent.get("weights", [1.0 / len(adapters)] * len(adapters))
+        if not isinstance(weights, list) or len(weights) != len(adapters) or \
+                not all(isinstance(w, (int, float))
+                        and not isinstance(w, bool) for w in weights) or \
+                sum(weights) == 0:
+            raise ValueError("model.merge weights must be one number per "
+                             "adapter and sum to a non-zero total")
     if kind == "device.command":
         for field in ("device", "command"):
-            if not isinstance(intent.get(field), str) or not intent.get(field):
+            if not _plain_str(intent, field):
                 raise ValueError(f"device.command requires {field}")
         if not isinstance(intent.get("args"), dict):
             raise ValueError("device.command requires an args object")
     if kind == "device.read":
         for field in ("device", "reading"):
-            if not isinstance(intent.get(field), str) or not intent.get(field):
+            if not _plain_str(intent, field):
                 raise ValueError(f"device.read requires {field}")
     if kind == "update.apply":
         manifest = intent.get("manifest")
@@ -230,6 +305,23 @@ def validate_intent(intent) -> None:
                 not isinstance(manifest.get("version"), str) or \
                 not manifest.get("version"):
             raise ValueError("update.apply requires a manifest with version")
+
+
+def substitute_params(value, params: dict):
+    """Render `{{name}}` placeholders STRUCTURALLY: substitution happens on
+    parsed strings, never on serialized text, so a value containing quotes,
+    backslashes or newlines cannot restructure or break the document.
+    Lists and dicts are copied; other values pass through."""
+    params = params or {}
+    if isinstance(value, str):
+        for key, val in params.items():
+            value = value.replace("{{%s}}" % key, str(val))
+        return value
+    if isinstance(value, list):
+        return [substitute_params(v, params) for v in value]
+    if isinstance(value, dict):
+        return {k: substitute_params(v, params) for k, v in value.items()}
+    return value
 
 
 ENVELOPE_FIELDS = frozenset({"v", "seq", "ts", "type", "payload", "prev", "hash"})
@@ -284,24 +376,68 @@ def validate_record(record) -> None:
 # --- M22-4: secrets discipline ------------------------------------------
 # Secret-shaped strings never enter the journal: Ledger.append redacts
 # payloads on write. The heuristic is deliberately conservative — it
-# matches bearer/API-key shapes and well-known secret FIELD names, not
-# arbitrary long strings.
+# matches well-known credential SHAPES and secret FIELD names, not
+# arbitrary long strings. It is a safety net, not a guarantee: credentials
+# belong in the environment, never in intents.
+#
+# Review fix: `sk-` is anchored to the start of a token. Unanchored, it
+# rewrote ordinary names in the journal of record (`risk-assessment` ->
+# `ri[REDACTED]`), so the journaled intent no longer matched what ran.
 
-_SECRET_VALUE_PATTERN = r"(sk-[A-Za-z0-9_-]{12,}|Bearer\s+[A-Za-z0-9._\-]{12,})"
+import re as _re
+
+_SECRET_VALUE_PATTERN = (
+    r"(?<![A-Za-z0-9_\-])sk-[A-Za-z0-9_-]{12,}"                 # OpenAI-style
+    r"|Bearer\s+[A-Za-z0-9._~+/=-]{12,}"                      # bearer tokens
+    r"|AKIA[0-9A-Z]{16}"                                      # AWS key ids
+    r"|AIza[0-9A-Za-z_-]{35}"                                 # Google API keys
+    r"|gh[pousr]_[A-Za-z0-9]{36,}"                            # GitHub tokens
+    r"|xox[baprs]-[A-Za-z0-9-]{10,}"                          # Slack tokens
+    r"|eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}"  # JWTs
+)
+_SECRET_VALUE_RE = _re.compile(_SECRET_VALUE_PATTERN)
 REDACTED = "[REDACTED]"
-SECRET_FIELD_NAMES = {"api_key", "api-key", "authorization", "token",
-                      "secret", "password", "bearer"}
+# Field-name stems (compared without `-`, `_`, spaces, case; matched as a
+# suffix so `OPENAI_API_KEY`, `x-api-key`, `access_token` all count).
+SECRET_FIELD_NAMES = {"apikey", "authorization", "token", "secret",
+                      "password", "passwd", "bearer", "credential",
+                      "credentials", "privatekey", "signingkey",
+                      "sessionkey"}
+_SECRET_ENV_STEMS = ("apikey", "token", "secret", "password", "passwd",
+                     "credential", "privatekey", "signingkey",
+                     "authorization", "accesskey", "sessionkey")
+
+
+def _normalize_name(name: str) -> str:
+    return _re.sub(r"[\-_\s.]", "", str(name)).lower()
+
+
+def is_secret_field(key) -> bool:
+    """True for a payload key whose value is a credential by name."""
+    if not isinstance(key, str):
+        return False
+    return any(_normalize_name(key).endswith(stem)
+               for stem in SECRET_FIELD_NAMES)
+
+
+def is_secret_env_name(name: str) -> bool:
+    """True for an environment variable that carries a credential — the
+    effector strips these from the environment of governed subprocesses."""
+    normalized = _normalize_name(name)
+    return any(stem in normalized for stem in _SECRET_ENV_STEMS)
+
+
+def _scrub(text: str) -> str:
+    return _SECRET_VALUE_RE.sub(REDACTED, text)
 
 
 def redact(obj):
     """Deep-copy obj with secret-shaped values replaced by [REDACTED].
     Structurally innocent values pass through unchanged."""
-    import re
     if isinstance(obj, dict):
         out = {}
         for k, v in obj.items():
-            if isinstance(k, str) and k.lower() in SECRET_FIELD_NAMES \
-                    and isinstance(v, str):
+            if is_secret_field(k) and isinstance(v, str):
                 out[k] = REDACTED
             else:
                 out[k] = redact(v)
@@ -309,5 +445,12 @@ def redact(obj):
     if isinstance(obj, list):
         return [redact(v) for v in obj]
     if isinstance(obj, str):
-        return re.sub(_SECRET_VALUE_PATTERN, REDACTED, obj)
+        return _scrub(obj)
     return obj
+
+
+def contains_secret(obj) -> bool:
+    """True when redact() would alter `obj` — i.e. it carries a secret-
+    shaped value. The agent loop refuses such intents: an effect must never
+    run from an intent the journal cannot record faithfully."""
+    return redact(obj) != obj

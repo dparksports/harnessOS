@@ -89,7 +89,7 @@ class TestLearningCurve(unittest.TestCase):
         manual_paths = [p for p in effects(manual_records) if p]
         skill_inner = [r for r in skill_records
                        if r["type"] == "intent.proposed"
-                       and r["payload"]["intent_id"].startswith("skill-")]
+                       and ".s" in r["payload"]["intent_id"]]
         # the skill wrote the same five paths via one invocation
         self.assertEqual(len(skill_inner), 5)
         for i in range(1, 6):

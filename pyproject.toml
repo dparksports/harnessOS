@@ -18,16 +18,9 @@ harness = "harness_cli:main"
 harnessos = "cli:main"
 
 [tool.setuptools]
-py-modules = [
-    "agent", "archspec", "auto", "backup", "bench", "chaos", "cli",
-    "client", "collector", "context", "dispatch", "distiller", "doctor", "effector",
-    "federation", "fleet", "harness_cli", "harness_meta", "improvement",
-    "integration", "learning", "ledger", "manifest", "memory", "metrics",
-    "migrations", "model", "monitor", "plugins", "policy", "profiler",
-    "protocol", "registry", "run", "schedules", "scheduler", "server",
-    "story", "tiering", "trainer", "triggers", "turncache", "verifiers",
-    "watch", "webhooks",
-]
+# py-modules is NOT listed here: setup.py derives it from src/*.py at
+# build time so the wheel can never silently miss a module (the hand
+# list drifted — see setup.py and test_review_packaging.py).
 package-dir = {"" = "src"}
 
 [tool.setuptools.packages.find]

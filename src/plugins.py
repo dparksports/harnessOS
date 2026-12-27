@@ -4,14 +4,21 @@ verifiers, and effector handlers without touching the kernel.
 A plugin is a Python module with a `register(plugin_api)` function that
 receives a `PluginAPI` object. The plugin calls `api.add_intent_kind()`,
 `api.add_verifier()`, or `api.add_effector_handler()` to extend the system.
-Plugins are loaded from a directory, validated against a schema, and
-capability-scoped (a plugin can only add intents whose effects the plugin's
-declared capabilities cover).
+
+What a plugin IS, plainly: arbitrary Python, executed in this process
+with everything this process can do. There is no schema validation and
+no capability scoping at load time — an earlier version of this
+docstring claimed both — because none is possible for code that runs
+in-process: a plugin can read the journal, the environment and the
+network exactly as the kernel can. The monitor governs agent intents,
+not imported code. So loading is an explicit, acknowledged act:
+`PluginManager(dir, trust_plugins=True)`. Leave it False and load()
+refuses, saying why. A plugin directory is as trusted as the kernel's
+own source; install from it accordingly.
 """
 
 import importlib
 import importlib.util
-import json
 import os
 
 from protocol import INTENT_KINDS
@@ -59,11 +66,21 @@ class PluginAPI:
 class PluginManager:
     """Discovers, loads, and manages plugins from a directory."""
 
-    def __init__(self, plugins_dir: str):
+    def __init__(self, plugins_dir: str, trust_plugins: bool = False):
         self.plugins_dir = os.path.abspath(plugins_dir)
         os.makedirs(self.plugins_dir, exist_ok=True)
+        self.trust_plugins = trust_plugins
+        self.load_errors = {}  # plugin name -> why it did not load
         self._plugins = {}  # name -> module
         self._api = PluginAPI()
+
+    def _acknowledged(self) -> None:
+        if not self.trust_plugins:
+            raise PermissionError(
+                "a plugin is arbitrary Python executed in this process "
+                "with full privileges; construct PluginManager(dir, "
+                "trust_plugins=True) to load from "
+                f"{self.plugins_dir!r}")
 
     @property
     def api(self):
@@ -76,6 +93,7 @@ class PluginManager:
 
     def load(self, name: str):
         """Load a plugin by name from the plugins directory."""
+        self._acknowledged()
         path = os.path.join(self.plugins_dir, f"{name}.py")
         if not os.path.isfile(path):
             raise ValueError(f"plugin {name!r} not found at {path}")
@@ -96,8 +114,10 @@ class PluginManager:
             try:
                 self.load(name)
                 loaded.append(name)
-            except Exception:
-                pass  # a broken plugin doesn't prevent others from loading
+            except Exception as e:  # noqa: BLE001
+                # a broken plugin doesn't prevent others from loading —
+                # but it is never silently skipped: the reason is kept
+                self.load_errors[name] = f"{type(e).__name__}: {e}"[:200]
         return loaded
 
     @property

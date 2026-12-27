@@ -8,8 +8,6 @@ invokes `export_metrics(runs_dir)` and gets the text.
 import json
 import os
 
-from ledger import verify_chain
-
 
 def export_metrics(runs_dir: str) -> str:
     """Produce Prometheus-format metrics from the namespace."""
@@ -75,8 +73,8 @@ def export_metrics(runs_dir: str) -> str:
         lines.append(f"# TYPE {name} gauge")
         lines.append(f"{name} {value}")
 
-        """Emit a Prometheus counter metric line."""
     def counter(name, desc, value):
+        """Emit a Prometheus counter metric line."""
         lines.append(f"# HELP {name} {desc}")
         lines.append(f"# TYPE {name} counter")
         lines.append(f"{name} {value}")

@@ -77,7 +77,28 @@ def _steps_from(path, goal):
         if not isinstance(steps, list):
             raise UsageError("steps file must hold a JSON list")
         return steps
-    return [{"kind": "final", "answer": f"done: {goal}"}]
+    return _stub_steps(goal)
+
+
+def _stub_steps(goal):
+    """A placeholder script: the run starts, says so, and finishes without
+    doing anything. Its answer says exactly that — it used to read
+    "done: <goal>"."""
+    return [{"kind": "final",
+             "answer": f"stub: nothing was executed for this goal "
+                       f"(no model or steps were supplied)"}]
+
+
+def _need_steps(args):
+    """A goal alone runs nothing. Require a model, a script, or an
+    explicit --stub — the quickstart used to submit a placeholder run and
+    report it as finished."""
+    if not args.steps_file and not getattr(args, "model", None) \
+            and not args.stub:
+        raise UsageError(
+            "nothing to run the goal with: pass --model provider, "
+            "--steps-file <json>, or --stub for a placeholder run that "
+            "does no work")
 
 
 # -- init ---------------------------------------------------------------
@@ -100,8 +121,9 @@ def cmd_init(args):
     os.makedirs(os.path.join(root, "workflows"), exist_ok=True)
     config = {
         "project": os.path.basename(os.path.abspath(root)),
-        "model": {"provider_env": ["HARNESSOS_BASE_URL", "HARNESSOS_API_KEY",
-                                   "HARNESSOS_MODEL"]},
+        "model": {"provider_env": ["HARNESSOS_MODEL_BASE_URL",
+                                   "HARNESSOS_MODEL_API_KEY",
+                                   "HARNESSOS_MODEL_NAME"]},
         "budgets": {"max_total_tokens": 20000},
         "quiet_hours": {"from": 22, "to": 6},
     }
@@ -129,7 +151,8 @@ def cmd_init(args):
 
 def _model_from(args):
     """M26-1: `--model provider` builds the real provider from env
-    (HARNESSOS_BASE_URL / HARNESSOS_API_KEY / HARNESSOS_MODEL);
+    (HARNESSOS_MODEL_BASE_URL / _API_KEY / _NAME; the older short names
+    HARNESSOS_BASE_URL / _API_KEY / _MODEL are still accepted);
     `--model fixture:<url>` aims at a local fixture server for tests."""
     if not args.model:
         return None
@@ -163,6 +186,7 @@ def cmd_run_submit(args):
                               max_tokens=args.max_tokens)
     run_id = args.run_id
     model = _model_from(args)
+    _need_steps(args)
     steps = _steps_from(args.steps_file, args.goal) if not model else None
     spec = RunSpec(goal=args.goal, run_id=run_id, capabilities=caps,
                    model=model, steps=steps,
@@ -188,6 +212,42 @@ def _completed(args, run_id=None, last=None):
     if last is not None:
         rows = rows[-last:]
     return rows
+
+
+def cmd_run_resume(args):
+    """Resume a parked or waiting run from its journal. A canned run
+    rebuilds its own spec from what it recorded at start; a provider run
+    needs its model again (--model). `--event` resumes every run parked
+    on that named event."""
+    from replay import fold
+    from ledger import read_history
+    mgr = _manager(args)
+    resumed = []
+    if args.event:
+        resumed = mgr.resume_event(args.event)
+    for run_id in args.run_id or []:
+        journal_path = os.path.join(_runs_dir(args), run_id,
+                                    "journal.jsonl")
+        if not os.path.isfile(journal_path):
+            raise UsageError(f"no run {run_id!r}")
+        spec = mgr._spec_from_journal(run_id)
+        if spec is None:
+            started = (fold(read_history(journal_path), run_id)["started"]
+                       or {}).get("payload") or {}
+            model = _model_from(args)
+            if model is None:
+                raise UsageError(
+                    f"run {run_id!r} needs its model again: pass "
+                    f"--model provider (or the steps it ran with)")
+            spec = RunSpec(goal=started["goal"], run_id=run_id,
+                           capabilities=started.get("capabilities") or {},
+                           model=model)
+        mgr.submit(spec)
+        resumed.append(run_id)
+    outcomes = mgr.run_all()
+    return {"resumed": resumed,
+            "outcomes": {rid: outcomes.get(rid, "unknown")
+                         for rid in resumed}}
 
 
 def cmd_run_status(args):
@@ -256,17 +316,19 @@ def cmd_approvals_decide(args):
 # -- observability --------------------------------------------------------
 
 def cmd_journal_verify(args):
-    from ledger import verify_chain, ChainError
+    from ledger import Ledger
     if args.run:
         path = os.path.join(_runs_dir(args), args.run, "journal.jsonl")
     else:
         path = os.path.join(_runs_dir(args), "system.journal.jsonl")
     if not os.path.isfile(path):
         raise UsageError(f"no journal at {path}")
-    with open(path) as f:
-        records = [json.loads(line) for line in f if line.strip()]
-    verify_chain(records)
-    return {"journal": path, "records": len(records), "verified": True}
+    # the live chain AND every archive its snapshots name: a compacted
+    # journal whose archive is missing or altered does not verify
+    from ledger import read_history
+    Ledger.verify_file(path)
+    return {"journal": path, "records": len(read_history(path)),
+            "verified": True, "archives": "verified"}
 
 
 def cmd_journal_tail(args):
@@ -329,6 +391,7 @@ def cmd_serve(args):
 
 def cmd_schedule_add(args):
     from schedules import ScheduleRunner
+    _need_steps(args)
     runner = ScheduleRunner(_runs_dir(args), _manager(args))
     sched = runner.create(args.expr, args.goal,
                           capabilities=_caps_from(args.cap),
@@ -357,14 +420,34 @@ def cmd_watch(args):
     loop = WatchLoop(_runs_dir(args), manager=_manager(args))
     if args.once:
         # --now anchors the tick's clock (epoch ms); default is wall time
-        loop.tick(now_ms=args.now)
-        return {"ticked": True, "now": args.now}
+        failed = loop.tick(now_ms=args.now)
+        return {"ticked": True, "now": args.now,
+                "phase_errors": failed}
     print("watching: schedules, triggers, parked runs (Ctrl-C to stop)")
     try:
         loop.run_forever(interval_s=args.interval)
     except KeyboardInterrupt:
         loop.stop()
-    return {"watched": True, "ticks": loop._ticks}
+    return {"watched": True, "ticks": loop._ticks,
+            "phase_errors": loop.errors}
+
+
+def cmd_mode_show(args):
+    from modes import current_mode, suspended_in
+    mgr = _manager(args)
+    mgr.sysj.open()
+    mgr.sysj.reload()
+    mode = current_mode(mgr.sysj.records)
+    return {"mode": mode, "suspended": sorted(suspended_in(mode))}
+
+
+def cmd_mode_set(args):
+    from modes import apply_mode, suspended_in
+    mgr = _manager(args)
+    mgr.sysj.open()
+    apply_mode(mgr.sysj, args.mode, cause=args.cause)
+    return {"mode": args.mode, "cause": args.cause,
+            "suspended": sorted(suspended_in(args.mode))}
 
 
 def cmd_backup(args):
@@ -386,12 +469,21 @@ def cmd_restore(args):
 
 # -- readable OS (M27) ----------------------------------------------------
 
-def _run_records(args, run_id):
+def _run_journal(args, run_id):
     jp = os.path.join(_runs_dir(args), run_id, "journal.jsonl")
     if not os.path.isfile(jp):
         raise UsageError(f"no run {run_id!r}")
-    with open(jp) as f:
-        return [json.loads(line) for line in f if line.strip()]
+    return jp
+
+
+def _run_records(args, run_id):
+    """A run's whole history — compaction archives digest-checked and
+    expanded — so a story or receipt never loses its early records."""
+    from ledger import read_history
+    try:
+        return read_history(_run_journal(args, run_id))
+    except Exception as e:  # noqa: BLE001 — a broken chain is the finding
+        raise UsageError(f"journal for run {run_id!r} is unreadable: {e}")
 
 
 def cmd_story(args):
@@ -406,7 +498,9 @@ def cmd_story(args):
 def cmd_receipt(args):
     from story import render_receipt, receipt_text
     records = _run_records(args, args.run)
-    receipt = render_receipt(records, args.run)
+    # the path lets the seal verify the live chain AND the archives
+    receipt = render_receipt(records, args.run,
+                             journal_path=_run_journal(args, args.run))
     receipt["text"] = receipt_text(receipt)
     return receipt
 
@@ -442,12 +536,16 @@ def cmd_report(args):
     approvals = sum(1 for r in mgr.sysj.records
                     if r["type"] == "decision.human")
     runs_root = _runs_dir(args)
+    from ledger import read_history
     for name in sorted(os.listdir(runs_root)):
         jp = os.path.join(runs_root, name, "journal.jsonl")
         if not os.path.isfile(jp):
             continue
-        with open(jp) as f:
-            recs = [json.loads(line) for line in f if line.strip()]
+        try:
+            recs = read_history(jp)  # archives expanded, digest-checked
+        except Exception:  # noqa: BLE001 — the doctor's seal reports it
+            with open(jp) as f:
+                recs = [json.loads(line) for line in f if line.strip()]
         for rec in recs:
             if rec["type"] == "intent.denied":
                 refusals.append({"run": name,
@@ -708,11 +806,16 @@ def cmd_selfcheck(args):
                 journal_files.append(os.path.join(base, name))
     broken = []
     verified_count = 0
+    from ledger import read_history
     for jpath in sorted(journal_files):
         try:
             with open(jpath) as f:
                 records = [json.loads(line) for line in f if line.strip()]
             verify_chain(records)
+            # a live journal also vouches for its archives (each snapshot
+            # binds one by digest); an archive file verifies on its own
+            if os.path.basename(jpath).startswith("journal"):
+                read_history(jpath)
             verified_count += 1
         except Exception as e:  # noqa: BLE001 — selfcheck reports
             broken.append({"journal": jpath, "error": str(e)[:120]})
@@ -764,8 +867,20 @@ def cmd_deps(args):
 # -- the garbage collector (M42) --------------------------------------------
 
 def cmd_gc(args):
-    from collector import gc_plan, sweep
+    from collector import gc_plan, restore, sweep, trash_entries
     registry = _manager(args).registry
+    if args.restore:
+        # undo: the trash is recoverable, and bringing something back
+        # is a record like trashing it was
+        entry = restore(registry, _runs_dir(args), args.restore)
+        return {"restored": args.restore,
+                "artifact_id": entry.get("artifact_id"),
+                "kind": entry.get("kind")}
+    if args.trash:
+        entries = trash_entries(_runs_dir(args))
+        return {"trash": [{"name": name, "kind": entry.get("kind"),
+                           "trashed_at": entry.get("trashed_at")}
+                          for name, entry in sorted(entries.items())]}
     pins = [p.strip() for p in args.pin or []]
     plan = gc_plan(registry, pins=pins)
     if not args.commit:
@@ -773,6 +888,7 @@ def cmd_gc(args):
                 "keep": len(plan["keep"]), "pinned": plan["pinned"]}
     result = sweep(registry, plan, _runs_dir(args), commit=True)
     return {"commit": True, "moved": result["moved"],
+            "skipped": result.get("skipped", []),
             "trash": result.get("trash")}
 # -- the workspace diff (M43) ------------------------------------------------
 
@@ -820,10 +936,11 @@ def cmd_tour(args):
                               "and a first schedule"))
         code, payload = _invoke([*tour_args, "run", "submit",
                                  "--goal", "write the welcome report",
-                                 "--run-id", "welcome"])
+                                 "--run-id", "welcome", "--stub"])
         assert code == EXIT_OK and payload["outcome"] == "finished"
-        stops.append(("run", f"welcome finished — journaled, "
-                             f"{payload['outcome']}"))
+        stops.append(("run", "a stub run journaled from start to finish "
+                             "(it does no work — a real one needs a model "
+                             "or steps)"))
         code, payload = _invoke([*tour_args, "story", "welcome"])
         assert code == EXIT_OK
         stops.append(("story", f"{len(payload['story'])} plain-language "
@@ -859,6 +976,7 @@ def cmd_audit_export(args):
 
 
 def build_parser():
+    from modes import MODES
     p = argparse.ArgumentParser(prog="harness",
                                 description="harnessOS operator console")
     p.add_argument("--json", action="store_true",
@@ -889,7 +1007,16 @@ def build_parser():
     s.add_argument("--unattended", action="store_true")
     s.add_argument("--dry-run", action="store_true",
                    help="decide every step, execute nothing")
+    s.add_argument("--stub", action="store_true",
+                   help="run a placeholder that does no work (a goal "
+                        "alone runs nothing)")
     s.set_defaults(fn=cmd_run_submit)
+    s = runsub.add_parser("resume")
+    s.add_argument("run_id", nargs="*", help="run ids to resume")
+    s.add_argument("--event", help="resume every run parked on this event")
+    s.add_argument("--model", help="the run's model again ('provider' or "
+                                   "'fixture:<url>')")
+    s.set_defaults(fn=cmd_run_resume, steps_file=None, stub=False)
     s = runsub.add_parser("status")
     s.add_argument("run_id")
     s.set_defaults(fn=cmd_run_status)
@@ -961,12 +1088,23 @@ def build_parser():
     s.add_argument("goal")
     s.add_argument("--cap", action="append", default=[])
     s.add_argument("--steps-file")
+    s.add_argument("--stub", action="store_true",
+                   help="schedule a placeholder run that does no work")
     s.add_argument("--id")
-    s.set_defaults(fn=cmd_schedule_add)
+    s.set_defaults(fn=cmd_schedule_add, model=None)
     schsub.add_parser("ls").set_defaults(fn=cmd_schedule_ls)
     s = schsub.add_parser("rm")
     s.add_argument("id")
     s.set_defaults(fn=cmd_schedule_rm)
+
+    sp = sub.add_parser("mode")
+    msub = sp.add_subparsers(dest="mode_cmd", required=True)
+    msub.add_parser("show").set_defaults(fn=cmd_mode_show)
+    s = msub.add_parser("set")
+    s.add_argument("mode", help="one of: " + " | ".join(MODES))
+    s.add_argument("--cause", default="operator",
+                   help="journaled reason for the transition")
+    s.set_defaults(fn=cmd_mode_set)
 
     sp = sub.add_parser("watch")
     sp.add_argument("--once", action="store_true")
@@ -1044,7 +1182,11 @@ def build_parser():
                     help="without this flag: dry-run only")
     sp.add_argument("--pin", action="append", default=[],
                     help="pin an artifact name (repeatable)")
-    sp.set_defaults(fn=cmd_gc)
+    sp.add_argument("--restore", metavar="NAME",
+                    help="move a trashed artifact back into the store")
+    sp.add_argument("--trash", action="store_true",
+                    help="list what is in the trash")
+    sp.set_defaults(fn=cmd_gc, restore=None, trash=False)
 
     sp = sub.add_parser("ws")
     sp.add_argument("run")

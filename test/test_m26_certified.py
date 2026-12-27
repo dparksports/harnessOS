@@ -127,7 +127,11 @@ class TestProviderViaCLI(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.root = self.tmp.name
-        from test.test_m24_operator import run_cli
+        # flat import: test discovery puts the test/ directory itself on
+        # sys.path (the dotted form collided with the stdlib `test`
+        # package whenever the repo root was NOT on sys.path, which is
+        # why these tests used to be excluded from CI)
+        from test_m24_operator import run_cli
         self.run_cli = run_cli
         code, _ = run_cli("--json", "--root", self.root, "init")
         self.assertEqual(code, 0)

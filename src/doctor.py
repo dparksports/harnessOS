@@ -93,8 +93,3 @@ def namespace_stats(runs_dir: str) -> list:
     if model_turns:
         lines.append(f"cache hits: {cached_turns}/{model_turns} model turns")
     return lines
-
-
-def _load(path):
-    with open(path) as f:
-        return [json.loads(line) for line in f if line.strip()]

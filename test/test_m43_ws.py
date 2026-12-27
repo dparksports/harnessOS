@@ -19,7 +19,7 @@ class TestWorkspaceDiff(unittest.TestCase):
         self.root = self.tmp.name
         run_cli("--json", "--root", self.root, "init")
         run_cli("--json", "--root", self.root, "run", "submit",
-                "--goal", "build v1", "--run-id", "v1")
+                "--goal", "build v1", "--run-id", "v1", "--stub")
         os.makedirs(os.path.join(self.root, "runs", "v1", "workspace"),
                     exist_ok=True)
         with open(os.path.join(self.root, "runs", "v1", "workspace",

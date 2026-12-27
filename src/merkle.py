@@ -5,6 +5,11 @@ block gets a Merkle root; the root manifest lists (block, root, leaf
 count) plus the journal fingerprint. `inclusion_proof` yields the
 sibling chain for any record; `verify_inclusion` accepts or rejects it
 with no other records visible. Deterministic and pure.
+
+Review fix: `attest` and `audit_export` read the journal through
+ledger.read_history — a compacted journal's attestation covers its
+ARCHIVED records too, and every archive is digest-checked while the
+history is assembled. The bundle/manifest declares what it covers.
 """
 
 import hashlib
@@ -107,38 +112,86 @@ def verify_inclusion(record_hash_hex: str, position: int, siblings,
         return False
 
 
+def _coverage(journal_path, records, history_ok=True) -> dict:
+    """What the bundle covers, stated on the record. `archived_records`
+    counts the records re-included from compaction archives (they ride
+    inside `records`); a missing/altered archive is a reported break,
+    never a silently smaller audit."""
+    try:
+        with open(journal_path, "rb") as f:
+            live = sum(1 for line in f.read().split(b"\n") if line.strip())
+    except OSError:
+        live = len(records)
+    archived = len(records) - live
+    if not history_ok:
+        note = ("BROKEN: the full history could not be assembled "
+                "(archive missing or altered)")
+    elif archived > 0:
+        note = (f"full history: {archived} archived record(s) "
+                f"re-included from compaction archives")
+    else:
+        note = "full history: no compaction archives"
+    return {"records": len(records), "archived_records": archived,
+            "history": note}
+
+
 def audit_export(runs_dir, run_id) -> dict:
-    """M50: one self-contained bundle for an auditor — the run's journal
-    records, the chain verdict, and a Merkle root manifest over the
-    record hashes. Stdlib-verifiable via tools/verify_attestation.py's
+    """M50: one self-contained bundle for an auditor — the run's FULL
+    journal history (compaction archives expanded and digest-checked),
+    the chain verdict over that whole history, and a Merkle root
+    manifest over the record hashes. The bundle declares what it covers
+    under `covers`. Stdlib-verifiable via tools/verify_attestation.py's
     chain logic."""
     jp = os.path.join(runs_dir, run_id, "journal.jsonl")
     if not os.path.isfile(jp):
         raise FileNotFoundError(f"no run {run_id!r}")
+    records = None
+    history_ok = True
+    try:
+        from ledger import read_history
+        records = read_history(jp)
+    except Exception:  # noqa: BLE001 — the bundle reports, not hides
+        records = None
+        history_ok = False
     with open(jp) as f:
-        records = [json.loads(line) for line in f if line.strip()]
-    verified = True
+        live = [json.loads(line) for line in f if line.strip()]
+    # the expanded history is history, not one chain: the LIVE chain is
+    # what verifies as a chain (exactly ledger.Ledger.verify_file's
+    # split), while the archives were digest-checked by read_history
+    verified = history_ok
     try:
         from ledger import verify_chain
-        verify_chain(records)
+        verify_chain(live)
     except Exception:  # noqa: BLE001 — the bundle reports, not hides
         verified = False
+    if records is None:
+        records = live
     return {"run_id": run_id,
             "records": records,
             "chain_verified": verified,
-            "manifest": root_manifest(records)}
+            "manifest": root_manifest(records),
+            "covers": _coverage(jp, records, history_ok)}
 
 
 def attest(journal_path, registry, signer_key, signer="operator",
            block_size: int = LEAF_BLOCK_SIZE) -> dict:
     """M36-2: attest a journal — the root manifest, HMAC-signed, becomes
     a registry artifact. Any later change to the journal is detectably
-    stale against the manifest's fingerprint."""
+    stale against the manifest's fingerprint. The manifest is computed
+    over the FULL history (compaction archives expanded and
+    digest-checked), and states its coverage."""
     import hmac
     from protocol import canonicalize
-    with open(journal_path) as f:
-        records = [json.loads(line) for line in f if line.strip()]
+    from ledger import read_history
+    history_ok = True
+    try:
+        records = read_history(journal_path)
+    except Exception:  # noqa: BLE001 — attest reports, not hides
+        with open(journal_path) as f:
+            records = [json.loads(line) for line in f if line.strip()]
+        history_ok = False
     manifest = root_manifest(records, block_size)
+    manifest["coverage"] = _coverage(journal_path, records, history_ok)
     signature = hmac.new(signer_key.encode("utf-8"),
                          canonicalize(manifest),
                          hashlib.sha256).hexdigest()

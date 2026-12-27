@@ -1,8 +1,9 @@
 """Verifier chains for the believe pipe (M5-1).
 
 Pure decision combiners: a chain runs ordered checks until one returns
-verified or rejected; otherwise the claim stays quarantined. Deterministic —
-no LLM judges in this milestone.
+verified or rejected; otherwise the claim stays quarantined. The
+deterministic verifiers are the trust root; an opt-in LLM judge
+(M10-1, M22-1) can only downgrade what they verified.
 """
 
 import json
@@ -53,16 +54,6 @@ VERIFIERS = {
     "registered_source": registered_source,
     "spot_reexec": spot_reexec,
 }
-
-CHAINS = {
-    "web": ["schema_check", "size_sanity", "spot_reexec", "llm_judge"],
-    "file-external": ["schema_check", "size_sanity"],
-}
-TRUSTED_CHAINS = {
-    "web": ["registered_source", "schema_check"],
-    "file-external": ["registered_source", "schema_check"],
-}
-
 
 def llm_judge(claim, content, reobserve=None, trusted=None) -> dict:
     """M10-1 + M22-1: LLM-assisted verification. Three modes, the mode is
@@ -207,6 +198,10 @@ def cross_sensor(claim, content, reobserve=None, trusted=None) -> dict:
 VERIFIERS["plausibility"] = plausibility
 VERIFIERS["cross_sensor"] = cross_sensor
 
+# One definition. An earlier CHAINS (naming "llm_judge") was shadowed by
+# this one, so the judge was never reachable from run_chain; and a chain
+# stops at its first concluding verifier, so a judge appended AFTER
+# spot_reexec would never have run for a claim that re-observed cleanly.
 CHAINS = {
     "web": ["schema_check", "size_sanity", "spot_reexec"],
     "file-external": ["schema_check", "size_sanity"],
@@ -219,23 +214,46 @@ TRUSTED_CHAINS = {
 }
 
 
+def judge_enabled() -> bool:
+    """The LLM judge is opt-in: off unless HARNESSOS_LLM_VERIFIER is set.
+    Configuring a judge endpoint or fixture is taken as opting in too —
+    a configured judge that silently never ran is worse than either."""
+    return any(os.environ.get(name) for name in (
+        "HARNESSOS_LLM_VERIFIER", "HARNESSOS_LLM_VERIFIER_BASE_URL",
+        "HARNESSOS_LLM_VERIFIER_FIXTURE"))
+
+
 def run_chain(source_kind: str, claim: dict, content, reobserve=None,
               trusted=None, trusted_policy: bool = False) -> dict:
     """Run the source kind's chain in order; first verified/rejected wins,
     an explicit quarantine inside a verifier wins, and falling off the end
-    leaves the claim quarantined. LLM judge is only appended when the env
-    var is configured."""
+    leaves the claim quarantined.
+
+    When the LLM judge is enabled it runs AFTER the deterministic chain
+    and only on a claim that chain verified: it can downgrade (verified ->
+    quarantined), never upgrade, so a rejection or quarantine stands as
+    issued and an unverified claim is never rescued."""
     chain = (TRUSTED_CHAINS if trusted_policy else CHAINS).get(source_kind)
     if not chain:
         return {"verdict": "quarantined", "method": "no-chain",
                 "details": f"no chain configured for {source_kind!r}"}
-    if not os.environ.get("HARNESSOS_LLM_VERIFIER"):
-        chain = [c for c in chain if c != "llm_judge"]
+    verdict = {"verdict": "quarantined", "method": "chain-exhausted",
+               "details": "no verifier concluded"}
     for name in chain:
-        verdict = VERIFIERS[name](claim, content, reobserve=reobserve,
-                                  trusted=trusted)
-        if verdict["verdict"] in ("verified", "rejected", "quarantined"):
-            return {"verdict": verdict["verdict"], "method": name,
-                    "details": verdict["details"]}
-    return {"verdict": "quarantined", "method": "chain-exhausted",
-            "details": "no verifier concluded"}
+        result = VERIFIERS[name](claim, content, reobserve=reobserve,
+                                 trusted=trusted)
+        if result["verdict"] in ("verified", "rejected", "quarantined"):
+            verdict = {"verdict": result["verdict"], "method": name,
+                       "details": result["details"]}
+            break
+    if verdict["verdict"] == "verified" and judge_enabled():
+        judged = llm_judge(claim, content, reobserve=reobserve,
+                           trusted=trusted)
+        if judged["verdict"] == "quarantined":
+            details = dict(judged["details"]) \
+                if isinstance(judged["details"], dict) else \
+                {"reason": judged["details"]}
+            details["downgraded_from"] = verdict["method"]
+            verdict = {"verdict": "quarantined", "method": "llm_judge",
+                       "details": details}
+    return verdict

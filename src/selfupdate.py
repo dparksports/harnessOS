@@ -42,32 +42,109 @@ def validate_manifest(manifest) -> str:
 
 
 def _load(state_path: str) -> dict:
-    if os.path.exists(state_path):
+    if not os.path.exists(state_path):
+        return {"active": "A", "versions": {"A": None, "B": None}}
+    try:
         with open(state_path) as f:
-            return json.load(f)
-    return {"active": "A", "versions": {"A": None, "B": None}}
+            state = json.load(f)
+    except ValueError as e:
+        # never fall back to defaults: that would silently report the
+        # node as running slot A with no version after a torn write
+        raise ValueError(f"slot state {state_path!r} is unreadable: {e}")
+    if not isinstance(state, dict) or \
+            state.get("active") not in ("A", "B") or \
+            not isinstance(state.get("versions"), dict):
+        raise ValueError(f"slot state {state_path!r} is malformed")
+    return state
+
+
+def _fsync_dir(path: str) -> None:
+    try:
+        fd = os.open(path, os.O_RDONLY)
+    except OSError:
+        return
+    try:
+        os.fsync(fd)
+    except OSError:
+        pass
+    finally:
+        os.close(fd)
 
 
 def _save(state_path: str, state: dict) -> None:
-    os.makedirs(os.path.dirname(os.path.abspath(state_path)), exist_ok=True)
-    with open(state_path, "w") as f:
+    """Atomic and durable: write beside, fsync, rename, fsync the
+    directory. A torn slot-state file is a node that cannot say which
+    slot it is running."""
+    directory = os.path.dirname(os.path.abspath(state_path))
+    os.makedirs(directory, exist_ok=True)
+    tmp = state_path + ".tmp"
+    with open(tmp, "w") as f:
         json.dump(state, f, sort_keys=True)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, state_path)
+    _fsync_dir(directory)
 
 
-def apply_update(state_path: str, manifest: dict) -> dict:
+def _sha256(path: str) -> str:
+    import hashlib
+    digest = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def verify_staged(manifest: dict, staging_dir: str) -> str:
+    """'' when every artifact the manifest names is staged and hashes to
+    the declared sha256, else the reason. This is the only thing that
+    makes the manifest's digests a gate rather than decoration."""
+    if not isinstance(staging_dir, str) or not staging_dir:
+        return "no staging directory: nothing to verify the digests against"
+    for art in manifest.get("artifacts", []):
+        path = os.path.join(staging_dir, art["name"])
+        if os.path.basename(art["name"]) != art["name"] or \
+                not os.path.isfile(path):
+            return f"artifact {art['name']!r} is not staged"
+        if _sha256(path) != art["sha256"]:
+            return f"artifact {art['name']!r} does not match its sha256"
+    return ""
+
+
+def apply_update(state_path: str, manifest: dict, staging_dir=None) -> dict:
     """Flip to the inactive slot and stamp it with the manifest version.
-    The previously active slot is kept verbatim — that IS the rollback."""
+    The previously active slot is kept verbatim — that IS the rollback.
+
+    What this is: a durable, journaled slot flip whose manifest digests
+    are VERIFIED against staged files when a staging directory is given
+    (the intent's `staging_dir`, or the manifest's own). What it is not:
+    an installer — copying staged bytes into a slot is the bootloader's
+    job on real hardware and is not implemented here. Without a staging
+    directory the flip still happens and the receipt says so
+    (`verified: false`); it never claims a verification it did not make."""
     err = validate_manifest(manifest)
     if err:
         return {"kind": "update_apply", "error": err}
+    staging = staging_dir or manifest.get("staging_dir")
+    reason = verify_staged(manifest, staging) if staging else \
+        "no staging directory given"
+    if staging and reason:
+        return {"kind": "update_apply", "error": reason, "verified": False}
     state = _load(state_path)
     target = "B" if state["active"] == "A" else "A"
     state["versions"][target] = manifest["version"]
     state["active"] = target
     _save(state_path, state)
-    return {"kind": "update_apply", "version": manifest["version"],
-            "slot": target, "previous_slot": "A" if target == "B" else "B",
-            "rollback": "A" if target == "B" else "B"}
+    receipt = {"kind": "update_apply", "version": manifest["version"],
+               "slot": target, "previous_slot": "A" if target == "B" else "B",
+               "rollback": "A" if target == "B" else "B",
+               "verified": not reason}
+    if not reason:
+        receipt["artifacts"] = {art["name"]: art["sha256"]
+                                for art in manifest["artifacts"]}
+    else:
+        receipt["note"] = reason
+    return receipt
 
 
 def rollback(state_path: str) -> dict:

@@ -1,31 +1,95 @@
 name: metal
 
-# Day 14 — the two-OS gate: the suite stays green on POSIX, the M51
-# tests + metal build run on Windows, and the byte-diff oracle (metal
-# journal vs frozen Python kernel, in QEMU) runs on every push.
+# The gate: the full Python suite runs on every OS and Python in the
+# matrix (through tools/ci_suite.py, which prints its two tracked
+# exclusions and reports un-importable test modules as failures), the
+# metal image builds on both OSes, and the kernel's record writer and
+# path decisions are checked against Python with stable Rust alone. The
+# byte-diff oracle (metal journal vs frozen Python kernel, in QEMU) and
+# the power-cut drill run in a separate, explicitly allowed-to-fail job
+# while the tracked QEMU-8.2 item stays open — so a failing gate can
+# never hide behind a suppressed step.
 
 on:
   push:
     branches: [main]
   pull_request:
 
+# superseded runs of the same branch/PR are cancelled
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+# the workflow only ever reads the repo; no token write access
+permissions:
+  contents: read
+
 jobs:
-  posix-suite-and-oracle:
+  python-suite:
+    name: full python suite (${{ matrix.os }}, py${{ matrix.python-version }})
+    strategy:
+      fail-fast: false
+      matrix:
+        # Python 3.9 has no build for ubuntu-26.04, which ubuntu-latest
+        # now resolves to: setup-python fails before a single test runs.
+        # That leg pins the newest image that carries 3.9.
+        include:
+          - os: ubuntu-24.04
+            python-version: "3.9"
+          - os: ubuntu-latest
+            python-version: "3.12"
+          - os: windows-latest
+            python-version: "3.9"
+          - os: windows-latest
+            python-version: "3.12"
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Install pinned deps (requests, numpy — trainer/verifier)
+        run: python -m pip install requests==2.32.3 numpy
+      - name: Full Python test suite (2 tracked exclusions, printed by the runner)
+        # Tracked open items (PROGRESS H-series close-out): the m29
+        # soak's compaction-merge boundary and the m1 wall-clock
+        # parallel-speedup bound — both flaky by construction on shared
+        # runners (they pass on real hardware; the runner prints the
+        # exclusion list before the run). The m26 provider-CLI and m30
+        # install-smoke exclusions were removed when those problems
+        # were fixed; nothing is skipped silently.
+        run: python tools/ci_suite.py
+
+  kernel-host-contract:
+    # The metal kernel's pure contract — its canonical-JSON record
+    # writer and its write_file path decision — against the Python
+    # kernel, on any host with STABLE Rust: no nightly, no build-std,
+    # no QEMU (the kernel's own journal.rs and monitor.rs are compiled
+    # for the host; tools/host_contract.py). This is the gate that
+    # caught nothing before: the first live session's final record was
+    # not JSON while the console said the chain verified.
+    name: metal kernel host contract (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Kernel writer and path decisions vs Python (stable cargo)
+        run: python tools/host_contract.py
+
+  metal-posix-build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Install pinned deps (requests, numpy — trainer/verifier)
-        run: python -m pip install requests==2.32.3 numpy
-      - name: Full Python test suite (4 tracked exclusions, by name)
-        # Tracked open items (PROGRESS H-series close-out): m26
-        # provider-CLI env plumbing, m30 install tooling, and the m29
-        # soak's compaction-merge boundary on shared runners. The
-        # runner prints the exclusions — nothing is skipped silently.
-        run: python tools/ci_suite.py
-
       - name: Install Rust nightly + QEMU
         run: |
           rustup toolchain install nightly --profile minimal --component rust-src
@@ -35,33 +99,14 @@ jobs:
         run: |
           rustup override set nightly
           cargo build --release
-      - name: Byte-diff oracle (QEMU boot + journal comparison)
-        # TRACKED OPEN ITEM (H close-out): ubuntu-24.04's QEMU 8.2 boots
-        # our ELF32 image to silence (connect-accepted, zero serial
-        # bytes) where the dev rig's QEMU 10.x boots it instantly.
-        # The oracle is a REQUIRED gate on the dev rig
-        # (`python tools/oracle.py`) and best-effort here until the
-        # 8.2 difference is root-caused.
-        continue-on-error: true
-        env:
-          QEMU_PATH_OVERRIDE: /usr/bin/qemu-system-i386
-        run: python tools/oracle.py
-      - name: Power-cut drill (same tracked QEMU-8.2 item)
-        continue-on-error: true
-        run: python metal/tools/powercut.py
 
-  windows-tests-and-build:
+  metal-windows-build:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Install pinned deps
-        run: python -m pip install requests==2.32.3 numpy
-      - name: M51 edge tests (the portability gate)
-        run: python -m unittest test_m51_edge test_ledger
-        working-directory: test
       - name: Install Rust nightly
         run: rustup toolchain install nightly --profile minimal --component rust-src
       - name: Build the metal image
@@ -71,3 +116,49 @@ jobs:
           cargo build --release
       - name: Cross-verify Day-2 sample (no QEMU needed)
         run: python tools/metal_verify.py metal/day2-boot.log
+
+  qemu-experimental:
+    # NOT a required check: this job is allowed to fail while the
+    # tracked QEMU item is open, and the two steps below are the
+    # formerly `continue-on-error` steps — moved here so a failure can
+    # no longer be masked inside a green gate. Do not fold these steps
+    # back into the gated jobs while the item is open; do remove this
+    # job's allowed-failure status once the item closes.
+    # TRACKED OPEN ITEM (H close-out): the image boots to silence on CI
+    # runners — connect accepted, zero serial bytes, QEMU killed at the
+    # timeout — where the dev rig boots it instantly. First seen on
+    # ubuntu-24.04 with QEMU 8.2 and blamed on that version; on
+    # 2026-12-13 the first run on ubuntu-26.04, QEMU 10.2.1, was silent
+    # in exactly the same way, so the version is not the cause and the
+    # root cause is unknown. The oracle is a REQUIRED gate on the dev rig
+    # (`python tools/oracle.py`) and best-effort here until it is found.
+    name: "qemu-oracle-experimental (allowed to fail: the image boots to silence on CI runners)"
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    env:
+      # the drive library's default is the dev rig's (a Windows scoop
+      # path). The drill step used to lack this and failed before booting.
+      QEMU_PATH_OVERRIDE: /usr/bin/qemu-system-i386
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install Rust nightly + QEMU
+        run: |
+          rustup toolchain install nightly --profile minimal --component rust-src
+          sudo apt-get update && sudo apt-get install -y qemu-system-x86
+      - name: Build the metal image
+        id: image
+        working-directory: metal
+        run: |
+          rustup override set nightly
+          cargo build --release
+      # the two checks below run whatever the other one did: a silent
+      # boot must not also hide the drill's verdict
+      - name: Byte-diff oracle (QEMU boot + journal comparison)
+        if: ${{ !cancelled() && steps.image.outcome == 'success' }}
+        run: python tools/oracle.py
+      - name: Power-cut drill (same open item)
+        if: ${{ !cancelled() && steps.image.outcome == 'success' }}
+        run: python metal/tools/powercut.py

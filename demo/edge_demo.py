@@ -24,7 +24,8 @@ from modes import apply_mode, current_mode, narrow        # noqa: E402
 from model import CannedModel                             # noqa: E402
 from monitor import decide                                # noqa: E402
 from os_tax import measure as tax_measure                 # noqa: E402
-from powercut import no_double_fire_verifier, powercut_trials  # noqa: E402
+from powercut import (chain_verifier, cut_while_firing,  # noqa: E402
+                      powercut_resume_trials, powercut_trials)
 from protocol import (EFFECT_COMMIT, EFFECT_EXECUTED,     # noqa: E402
                       EFFECT_SUPERSEDED, INTENT_ADMITTED,
                       INTENT_PROPOSED, MODEL_TURN, RUN_STARTED)
@@ -179,17 +180,27 @@ def beat4_egress_and_sensors(tmp):
           f"REJECTED by the believe pipe ({verdict['method']})")
 
 
-def beat5_evidence(journal):
+def beat5_evidence(tmp, journal):
     report = modelcheck(max_crashes=3)
     assert not report["violations"]
     with open(journal, "rb") as f:
         journal_bytes = f.read()
-    cuts = powercut_trials(journal_bytes, no_double_fire_verifier(set()))
+    cuts = powercut_trials(journal_bytes, chain_verifier)
     assert not cuts["violations"]
+    # the fencing claim itself: a real run cut WHILE the actuator fires,
+    # resumed at every byte offset, fires counted across the cut
+    resumed = powercut_resume_trials(cut_while_firing(
+        os.path.join(tmp, "power-cut")))
+    assert not resumed["violations"], resumed["violations"][:3]
+    lost = resumed["regimes"]["commit survived, receipt lost"]
     tax = tax_measure(n=100)
     print(f"BEAT 5  evidence:         model check {report['paths']} "
           f"terminal worlds, 0 violations; power-cut {cuts['trials']} byte "
-          f"offsets, all repaired, no double-fire")
+          f"offsets, all repaired")
+    print(f"        resume:           cut while firing, resumed at "
+          f"{resumed['trials']} byte offsets — {lost} with the fence "
+          f"committed and the receipt lost were superseded; "
+          f"0 second fires")
     print(f"        os tax:           append {tax['append_us_fsync']}µs "
           f"(fsync) / {tax['append_us_window']}µs (window, "
           f"W=50ms) · {tax['record_bytes_fsync']} B/record · "
@@ -203,7 +214,7 @@ def main():
         beat2_attenuation()
         beat3_modes(tmp)
         beat4_egress_and_sensors(tmp)
-        beat5_evidence(journal)
+        beat5_evidence(tmp, journal)
     finally:
         import shutil
         shutil.rmtree(tmp, ignore_errors=True)

@@ -45,11 +45,12 @@ def main():
     code, payload = run_cli(*args, "run", "submit", "--goal",
                             "write the onboarding report",
                             "--cap", "allow_commands=true",
-                            "--run-id", "day1")
+                            "--run-id", "day1", "--stub")
     check(code, EXIT_OK, "submit")
     assert payload["outcome"] == "finished"
     code, payload = run_cli(*args, "run", "status", "day1")
-    assert payload["answer"] == "done: write the onboarding report"
+    assert payload["answer"] == ("stub: nothing was executed for this "
+                                 "goal (no model or steps were supplied)")
     assert payload["tokens_in"] > 0
     code, payload = run_cli(*args, "run", "list", "--last", "5")
     assert any(r["run_id"] == "day1" for r in payload["runs"])
@@ -97,7 +98,7 @@ def main():
     code, payload = run_cli(*args, "schedule", "add", "* * * * *",
                             "morning digest",
                             "--cap", "allow_commands=true",
-                            "--id", "morning")
+                            "--id", "morning", "--stub")
     check(code, EXIT_OK, "schedule add")
     code, payload = run_cli(*args, "schedule", "ls")
     assert "morning" in payload["schedules"]

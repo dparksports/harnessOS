@@ -57,6 +57,31 @@ class Registry:
         return os.path.join(self._store_dir,
                             artifact_id.replace(":", "_") + ".json")
 
+    def trash_content(self, artifact_id: str, trash_dir: str) -> str:
+        """Move an artifact's stored content out of the store into
+        `trash_dir` and return where it went. The registry journal keeps
+        the publish record (it is append-only); with its content gone the
+        artifact no longer resolves — by_name, all() and every capability
+        view built from them treat it as absent. Raises FileNotFoundError
+        when there is nothing stored to move."""
+        source = self._store_path(artifact_id)
+        if not os.path.isfile(source):
+            raise FileNotFoundError(source)
+        os.makedirs(trash_dir, exist_ok=True)
+        target = os.path.join(trash_dir, os.path.basename(source))
+        if os.path.exists(target):
+            raise FileExistsError(target)
+        os.replace(source, target)
+        return target
+
+    def restore_content(self, artifact_id: str, trash_path: str) -> None:
+        """Move trashed content back into the store (the inverse of
+        trash_content)."""
+        if not os.path.isfile(trash_path):
+            raise FileNotFoundError(trash_path)
+        os.makedirs(self._store_dir, exist_ok=True)
+        os.replace(trash_path, self._store_path(artifact_id))
+
     def _write_content(self, artifact_id: str, content) -> None:
         os.makedirs(self._store_dir, exist_ok=True)
         path = self._store_path(artifact_id)
@@ -170,15 +195,36 @@ class Registry:
         return best
 
     def _read_content(self, artifact_id: str):
-        with open(self._store_path(artifact_id)) as f:
-            return json.load(f)
+        """The stored content, or None when the store file is missing or
+        unreadable. A journal record without its content (a pruned or
+        partially restored store) used to raise out of by_id — and so out
+        of by_name, all() and every capability view built from them."""
+        try:
+            with open(self._store_path(artifact_id)) as f:
+                return json.load(f)
+        except (OSError, ValueError):
+            return None
 
     def by_id(self, artifact_id: str) -> dict:
         rec = self._record_for(artifact_id)
         if rec is None:
             return None
-        payload = rec["payload"]
+        return self._resolve(rec["payload"])
+
+    def _resolve(self, payload: dict) -> dict:
+        """The artifact a publication record names: THAT record's name,
+        kind, lineage and gate, with the stored content (None when the
+        content is gone).
+
+        Two names may alias one content address. Looking an alias up
+        through by_id answered with whatever name was published LAST for
+        that content — so by_name("a") could return an artifact called
+        "b", and every name-aware consumer (search, the dependency graph,
+        the garbage collector's keep set) saw aliases mislabeled."""
+        artifact_id = payload["artifact_id"]
         content = self._read_content(artifact_id)
+        if content is None:
+            return None
         return {"artifact_id": artifact_id, "kind": payload["kind"],
                 "name": payload["name"], "content": content,
                 "lineage": payload["lineage"], "gate": payload["gate"]}
@@ -200,6 +246,8 @@ class Registry:
             if payload.get("kind") != "fact":
                 continue
             content = self._read_content(payload["artifact_id"])
+            if not isinstance(content, dict):
+                continue
             if content.get("claim_kind") == "model-gate" \
                     and content.get("model_id") == model_id \
                     and content.get("suite_name") == suite_name:
@@ -212,10 +260,10 @@ class Registry:
         found = None
         for rec in self._all_records():
             if rec["payload"]["name"] == name:
-                found = rec
+                found = rec["payload"]
         if found is None:
             return None
-        return self.by_id(found["payload"]["artifact_id"])
+        return self._resolve(found)
 
     def fact_for_claim(self, claim_id: str):
         """M5-5: the verified-fact artifact for a claim id, if any."""
@@ -305,7 +353,7 @@ class Registry:
             if key in seen:
                 continue
             seen.add(key)
-            art = self.by_id(payload["artifact_id"])
+            art = self._resolve(payload)
             if art is not None:
                 out.append(art)
         return out

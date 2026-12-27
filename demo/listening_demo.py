@@ -77,6 +77,14 @@ def main():
             return (e.code, dict(e.headers),
                     json.loads(body) if body else {})
 
+    def get(path, headers=None):
+        req = urllib.request.Request(base + path, headers=headers or {})
+        try:
+            with urllib.request.urlopen(req, timeout=30) as r:
+                return r.status, dict(r.headers), r.read()
+        except urllib.error.HTTPError as e:
+            return e.code, dict(e.headers), e.read()
+
     # BEAT 1 — one port, two workflows, both behind the token edge
     auth = {"Authorization": "Bearer edge-token"}
     status, _, payload = post("/v1/run/greeter", {"params": {"who": "edge"}},
@@ -87,16 +95,20 @@ def main():
     print(f"BEAT 1  one port:   greeter and logger both served from "
           f"{base} behind the token edge (logger is also rate-limited)")
 
-    # BEAT 2 — versioned API; unknown names 404 on the record
-    req = urllib.request.Request(base + "/v1/workflows")
-    with urllib.request.urlopen(req, timeout=30) as r:
-        assert r.headers.get("X-harnessOS-API-Version") == "v1"
-        names = {w["name"] for w in json.loads(r.read())["workflows"]}
+    # BEAT 2 — versioned API; unknown names 404 on the record; and the
+    # reads sit behind the same edge as the writes (a GET used to need
+    # no token at all, whatever the deployment had configured)
+    status, _, _ = get("/v1/workflows")
+    assert status == 401, status
+    status, headers, body = get("/v1/workflows", headers=auth)
+    assert headers.get("X-harnessOS-API-Version") == "v1"
+    names = {w["name"] for w in json.loads(body)["workflows"]}
     assert names == {"greeter", "logger"}
     status, _, payload = post("/v1/run/ghost", {}, headers=auth)
     assert status == 400 and "unknown workflow" in payload["error"]
-    print("BEAT 2  versioned:  API v1 in path and headers; "
-          "unknown workflow 404'd on the record")
+    print("BEAT 2  versioned:  API v1 in path and headers; the listing "
+          "needs the token like everything else; unknown workflow "
+          "404'd on the record")
 
     # BEAT 3 — rate limits: 429 + Retry-After, journaled
     status, headers, _ = post("/v1/run/logger", {},

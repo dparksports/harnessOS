@@ -22,7 +22,7 @@ class TestPluginManager(unittest.TestCase):
         os.makedirs(self.pdir, exist_ok=True)
         with open(os.path.join(self.pdir, "translate.py"), "w") as f:
             f.write(PLUGIN_GOOD)
-        self.mgr = PluginManager(self.pdir)
+        self.mgr = PluginManager(self.pdir, trust_plugins=True)
 
     def tearDown(self):
         self.tmp.cleanup()

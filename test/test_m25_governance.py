@@ -154,14 +154,22 @@ class TestMonitorWiring(unittest.TestCase):
         self.assertIn("not in allow_commands",
                       denial["payload"]["reason"])
 
-    def test_unknown_pack_ignored_on_the_record(self):
-        self._run("g3", {"policy_pack": "ghost", "allow_commands": []},
-                  [{"kind": "intent", "intent": ECHO_INTENT},
-                   {"kind": "final", "answer": "done"}])
-        started = next(r for r in read_journal(self.runs, "g3")
-                       if r["type"] == "run.started")
+    def test_unknown_pack_refused_on_the_record(self):
+        # a run that names a policy is not run without it: the submission
+        # is refused and the refusal is journaled (it used to run under
+        # defaults with only a note in its capabilities)
+        with self.assertRaises(ValueError) as ctx:
+            self._run("g3", {"policy_pack": "ghost", "allow_commands": []},
+                      [{"kind": "intent", "intent": ECHO_INTENT},
+                       {"kind": "final", "answer": "done"}])
+        self.assertIn("ghost", str(ctx.exception))
+        refused = [r for r in self.mgr.sysj.records
+                   if r["type"] == "api.rejected"]
+        self.assertEqual(len(refused), 1)
         self.assertIn("unknown or not a policy",
-                      started["payload"]["capabilities"]["policy_note"])
+                      refused[0]["payload"]["reason"])
+        self.assertFalse(os.path.isfile(os.path.join(
+            self.runs, "g3", "journal.jsonl")))
 
     def test_policy_internals_stay_out_of_the_journal(self):
         self._run("g4", {"policy_pack": "strict", "allow_commands": []},

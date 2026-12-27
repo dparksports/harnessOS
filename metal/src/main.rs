@@ -160,7 +160,9 @@ impl Chain {
         };
         let (line, n, digest) = rec.line(emit);
         if n == 0 || n >= 1024 {
-            println_metal!("RECORD OVERFLOW — refusing to truncate");
+            // reachable since the review fix: Record::line used to copy
+            // unbounded (a panic on a large record) before this branch
+            println_metal!("RECORD REFUSED — it does not fit the kernel's fixed 1024-byte record; nothing was journaled and nothing was truncated");
             return false;
         }
         print("JOURNAL ");
@@ -192,13 +194,19 @@ fn render_reason(c: &mut journal::Canon, r: &monitor::Reason) {
 
 // --- input line reader -----------------------------------------------------
 
-fn read_line(buf: &mut [u8; 1100]) -> usize {
+/// Read one serial line into `buf`. None when the line was LONGER than
+/// the buffer: its tail was dropped, so what sits in `buf` is not the
+/// line the proposer sent. The old reader handed that prefix on as if
+/// it were the whole command — a shortened `INTENT` would then be the
+/// one decided, a shortened `FINAL` the one journaled.
+fn read_line(buf: &mut [u8; 1100]) -> Option<usize> {
     let mut n = 0;
+    let mut truncated = false;
     loop {
         let b = serial_getc();
         if b == b'\n' || b == b'\r' {
-            if n > 0 {
-                return n;
+            if n > 0 || truncated {
+                return if truncated { None } else { Some(n) };
             }
             continue;
         }
@@ -208,6 +216,8 @@ fn read_line(buf: &mut [u8; 1100]) -> usize {
         if n < buf.len() {
             buf[n] = b;
             n += 1;
+        } else {
+            truncated = true;
         }
     }
 }
@@ -315,24 +325,47 @@ pub extern "C" fn rust_main() -> ! {
     let mut chain = Chain::new();
     let mut started = false;
     let mut intent_n: u32 = 0;
+    // what this boot can vouch for, kept apart: records the host fed
+    // (each re-verified here: hash, seq, prev linkage) versus records
+    // this kernel built and hashed itself. The finish line reports
+    // both — it used to say "chain verified on metal" of a chain it
+    // had never re-read.
+    let mut fed: u32 = 0;
     let mut line = [0u8; 1100];
     println_metal!("READY");
 
     loop {
-        let n = read_line(&mut line);
-        let cmd = core::str::from_utf8(&line[..n]).unwrap_or("");
+        let n = match read_line(&mut line) {
+            Some(n) => n,
+            None => {
+                println_metal!("REJECTED: input line longer than 1100 bytes — left unprocessed (nothing journaled; a shortened command would not be the one you proposed)");
+                continue;
+            }
+        };
+        let cmd = match core::str::from_utf8(&line[..n]) {
+            Ok(text) => text,
+            Err(_) => {
+                println_metal!("REJECTED: input line is not UTF-8 — left unprocessed (nothing journaled)");
+                continue;
+            }
+        };
         if cmd.starts_with("PREFIX ") {
             let rec = &cmd[7..];
             match verify_fed(rec, chain.seq, &chain.prev) {
                 Some(new_prev) => {
                     chain.prev = new_prev;
                     chain.seq += 1;
+                    fed += 1;
                     // restore run state from the fed record: a resumed
-                    // run's run.started and intent count ride the prefix
-                    if rec.contains("\"type\":\"run.started\"") {
+                    // run's run.started and intent count ride the prefix.
+                    // The type is the record's LAST field (canonical key
+                    // order: payload, prev, seq, ts, type, v), so the
+                    // suffix matches the type — a substring search would
+                    // also hit a payload that merely mentions it.
+                    if rec.ends_with(",\"type\":\"run.started\",\"v\":1}") {
                         started = true;
                     }
-                    if rec.contains("\"type\":\"intent.proposed\"") {
+                    if rec.ends_with(",\"type\":\"intent.proposed\",\"v\":1}") {
                         intent_n += 1;
                     }
                 }
@@ -365,15 +398,22 @@ pub extern "C" fn rust_main() -> ! {
             continue;
         }
         if let Some(rest) = cmd.strip_prefix("INTENT run_command ") {
+            // the kernel decides the command that was PROPOSED: more
+            // words than the fixed argv holds is not a command to
+            // shorten (the old loop kept the first 8 and dropped the rest)
+            let words = rest.split(' ').filter(|w| !w.is_empty());
+            let count = words.clone().count();
+            if count > 8 {
+                println_metal!("REJECTED INTENT run_command — more than 8 words; the kernel will not decide a shortened command (nothing journaled)");
+                continue;
+            }
             intent_n += 1;
             let id = fmt_intent_id(intent_n);
             let mut argv: [&str; 8] = [""; 8];
             let mut argc = 0;
-            for word in rest.split(' ') {
-                if !word.is_empty() && argc < 8 {
-                    argv[argc] = word;
-                    argc += 1;
-                }
+            for word in words {
+                argv[argc] = word;
+                argc += 1;
             }
             run_command_turn(&mut chain, &id, &argv[..argc]);
             continue;
@@ -393,12 +433,21 @@ pub extern "C" fn rust_main() -> ! {
                 c.raw("\"}");
             });
             if !ok {
+                println_metal!("REJECTED FINAL — the answer does not fit the kernel's fixed record buffer (nothing journaled)");
                 break;
             }
-            print("run finished — chain verified on metal, ");
+            // what this kernel can vouch for, and no more: the fed
+            // records were each verified as fed; the rest were built and
+            // hashed here. It does not re-read its own journal.
+            print("run finished — ");
             print_hex("", chain.seq);
-            println_metal!(" records");
-            println_metal!("DAYS 5-7: PASS");
+            print(" records in the chain on metal: ");
+            print_hex("", fed);
+            print(" fed by the host and re-verified here (hash, seq, prev), ");
+            print_hex("", chain.seq - fed);
+            print(" built and hashed here; this kernel does not re-read its own records");
+            println_metal!("");
+            println_metal!("DAYS 5-7: run complete on metal — whether the days PASS is the host's verdict (tools/oracle.py, tools/powercut.py), not this kernel's to print");
             shutdown_qemu(1);
             loop {}
         }
@@ -408,8 +457,11 @@ pub extern "C" fn rust_main() -> ! {
     loop {}
 }
 
-fn fmt_intent_id(n: u32) -> [u8; 16] {
-    let mut out = [0u8; 16];
+/// "intent-<n>" as a NUL-terminated byte string. 20 bytes hold the
+/// prefix, all ten digits of a u32, and the terminator; the old 16-byte
+/// buffer overflowed (a panic) past 99,999,999 intents.
+fn fmt_intent_id(n: u32) -> [u8; 20] {
+    let mut out = [0u8; 20];
     let mut buf = [0u8; 10];
     let mut i = 0;
     let mut x = n;
@@ -435,12 +487,12 @@ fn fmt_intent_id(n: u32) -> [u8; 16] {
     out
 }
 
-fn id_str(id: &[u8; 16]) -> &str {
-    let end = id.iter().position(|&b| b == 0).unwrap_or(16);
+fn id_str(id: &[u8]) -> &str {
+    let end = id.iter().position(|&b| b == 0).unwrap_or(id.len());
     core::str::from_utf8(&id[..end]).unwrap_or("intent-?")
 }
 
-fn run_command_turn(chain: &mut Chain, id: &[u8; 16], words: &[&str]) {
+fn run_command_turn(chain: &mut Chain, id: &[u8], words: &[&str]) {
     let ok = chain.append("intent.proposed", |c| {
         c.raw("{\"intent\":{\"argv\":[");
         for (i, w) in words.iter().enumerate() {
@@ -530,7 +582,7 @@ fn run_command_turn(chain: &mut Chain, id: &[u8; 16], words: &[&str]) {
     }
 }
 
-fn write_file_turn(chain: &mut Chain, id: &[u8; 16], path: &str) {
+fn write_file_turn(chain: &mut Chain, id: &[u8], path: &str) {
     let ok = chain.append("intent.proposed", |c| {
         c.raw("{\"intent\":{\"kind\":\"write_file\",\"path\":");
         c.jstr(path);

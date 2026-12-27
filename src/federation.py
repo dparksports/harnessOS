@@ -5,22 +5,42 @@ Each instance writes its public artifacts (facts, skills) to a shared
 federation directory. Other instances scan the directory and import new
 artifacts. The protocol is eventual-consistency gossip: no coordinator,
 no locks — each instance is autonomous and merges what it sees.
+
+On trust: an arrival's content checksum is computed by the PUBLISHER
+over its own content, so it proves integrity against corruption, not
+authenticity — anyone who can write to the gossip directory can publish
+a "fact". A federation that shares a `signing_key` closes that: every
+stamped artifact carries an HMAC over its content, and a node holding
+the key refuses anything unsigned or mis-signed. Without a key the
+gossip stays as it was (checksum only), and the project's rule holds:
+a federated fact is a hint about what some peer verified, never this
+node's verdict (the believe pipe does not verify a local claim from a
+federated fact).
 """
 
+import hashlib
+import hmac
 import json
 import os
-import shutil
 
-from ledger import verify_chain
 from protocol import canonicalize
+
+
+def _safe_name(name: str) -> str:
+    """An artifact name reduced to one plain file-name component (ids
+    contain ':' — illegal in win32 filenames — and a name is data)."""
+    return "".join(ch if ch.isalnum() or ch in "-_." else "-"
+                   for ch in str(name))[:48].strip(".") or "unnamed"
 
 
 class Federation:
     def __init__(self, local_runs_dir: str, gossip_dir: str,
-                 instance_name: str):
+                 instance_name: str, signing_key: str = None):
         self.local_dir = os.path.abspath(local_runs_dir)
         self.gossip_dir = os.path.abspath(gossip_dir)
         self.instance_name = instance_name
+        # the federation's shared secret, or None for unsigned gossip
+        self.signing_key = signing_key
         os.makedirs(self.gossip_dir, exist_ok=True)
         self._inbox = os.path.join(self.gossip_dir, instance_name)
         os.makedirs(self._inbox, exist_ok=True)
@@ -39,7 +59,30 @@ class Federation:
             canonicalize(
                 {k: v for k, v in stamped.items()
                  if k != "content_sha256"})).hexdigest()
+        if self.signing_key:
+            stamped["signature"] = self._sign(stamped)
         return stamped
+
+    def _sign(self, content: dict) -> str:
+        body = {k: v for k, v in content.items() if k != "signature"}
+        return "hmac:" + hmac.new(self.signing_key.encode("utf-8"),
+                                  canonicalize(body),
+                                  hashlib.sha256).hexdigest()
+
+    def _verify_signature(self, content: dict, ref: str,
+                          refusals: list) -> bool:
+        """Only asked of a node that holds the federation key: then an
+        arrival must carry the key's signature over its content."""
+        if not self.signing_key:
+            return True
+        given = content.get("signature")
+        if isinstance(given, str) and \
+                hmac.compare_digest(self._sign(content), given):
+            return True
+        refusals.append({"ref": ref,
+                         "reason": "no valid federation signature — "
+                                   "unsigned or forged arrival"})
+        return False
 
     def publish_fact(self, fact_content: dict) -> str:
         """Publish a verified fact to the federation for other instances."""
@@ -49,8 +92,7 @@ class Federation:
         # content ids contain ':' (sha256:...) — illegal in win32 filenames
         # (NTFS reads it as an alternate-data-stream separator and the
         # bytes vanish into a stream nothing reads). M51: sanitize.
-        safe_cid = cid.replace(":", "-")[:24]
-        path = os.path.join(self._inbox, f"fact-{safe_cid}.json")
+        path = os.path.join(self._inbox, f"fact-{_safe_name(cid)}.json")
         with open(path, "w") as f:
             json.dump(payload, f, sort_keys=True)
         return path
@@ -60,8 +102,8 @@ class Federation:
         payload = {"instance": self.instance_name, "kind": "skill",
                    "skill_name": skill_name,
                    "content": self._stamp(skill_content)}
-        safe_name = str(skill_name).replace(":", "-")
-        path = os.path.join(self._inbox, f"skill-{safe_name}.json")
+        # the name is data; the file stays inside this instance's inbox
+        path = os.path.join(self._inbox, f"skill-{_safe_name(skill_name)}.json")
         with open(path, "w") as f:
             json.dump(payload, f, sort_keys=True)
         return path
@@ -97,9 +139,11 @@ class Federation:
                              "reason": "no content checksum — "
                                        "unverifiable arrival"})
             return False
+        # the checksum is taken over everything but itself and the
+        # signature (which is added after it, over the same body)
         actual = "sha256:" + hashlib.sha256(canonicalize(
             {k: v for k, v in content.items()
-             if k != "content_sha256"})).hexdigest()
+             if k not in ("content_sha256", "signature")})).hexdigest()
         if actual != expected:
             refusals.append({"ref": ref,
                              "reason": "content checksum mismatch — "
@@ -131,7 +175,9 @@ class Federation:
             if existing is not None:
                 continue
             content = item.get("content", {})
-            if not self._verify_checksum(content, ref, refusals):
+            # who sent it, then whether it is intact
+            if not self._verify_signature(content, ref, refusals) or \
+                    not self._verify_checksum(content, ref, refusals):
                 for refusal in refusals[-1:]:
                     self._record_refusal(registry, ref, refusal["reason"],
                                          item.get("instance", "?"))
@@ -158,7 +204,8 @@ class Federation:
             if registry.by_name(name) is not None:
                 continue
             content = item.get("content", {})
-            if not self._verify_checksum(content, ref, refusals):
+            if not self._verify_signature(content, ref, refusals) or \
+                    not self._verify_checksum(content, ref, refusals):
                 self._record_refusal(registry, ref, refusals[-1]["reason"],
                                      item.get("instance", "?"))
                 continue

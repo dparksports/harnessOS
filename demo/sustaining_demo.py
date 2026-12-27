@@ -54,7 +54,7 @@ def main():
                         skills[0]["content"].get("params", [])}
         mgr.submit(RunSpec(goal="use skill", run_id="skill-user",
             capabilities={"allow_skills": [skill_name],
-                          "allow_commands": skill[0] if False else []},
+                          "allow_commands": []},
             steps=[{"kind": "intent", "intent": {
                 "kind": "skill.run", "skill_name": skill_name,
                 "params": skill_params}},

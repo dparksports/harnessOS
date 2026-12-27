@@ -25,6 +25,14 @@ def canonical(record):
 
 
 def verify(signed_manifest, record, proof, signer_key=None):
+    try:
+        return _verify(signed_manifest, record, proof, signer_key)
+    except (KeyError, TypeError, ValueError) as e:
+        # a malformed document is a rejection, never a stack trace
+        return False, f"malformed document: {type(e).__name__}"
+
+
+def _verify(signed_manifest, record, proof, signer_key=None):
     # 0. the manifest's own signature (self-contained document)
     manifest = {k: v for k, v in signed_manifest.items()
                 if k != "signature"}
@@ -41,16 +49,27 @@ def verify(signed_manifest, record, proof, signer_key=None):
     # 1. the record's own hash is honest
     if hashlib.sha256(canonical(record)).hexdigest() != record["hash"]:
         return False, "record envelope hash mismatch"
-    # 2. locate the record's block via its seq
+    # 2. locate the record's block. The proof is self-describing (block,
+    #    position, leaf): a compacted journal's attested history is its
+    #    archived records followed by the live tail, and the tail's seq
+    #    numbers restart — so the seq locates a leaf only in a journal
+    #    that was never compacted (the fallback for a bare proof).
     block_size = manifest["leaf_block_size"]
-    seq = record["seq"]
-    block = seq // block_size
-    if block >= len(manifest["blocks"]):
+    block = proof.get("block", record["seq"] // block_size)
+    position = proof.get("position", record["seq"] % block_size)
+    if not (isinstance(block, int) and isinstance(position, int)):
+        return False, "proof block/position are not integers"
+    if block < 0 or block >= len(manifest["blocks"]):
         return False, "block outside the manifest"
+    leaves = manifest["blocks"][block]["leaves"]
+    if not 0 <= position < leaves:
+        return False, "position outside the block"
+    if "leaf" in proof and proof["leaf"] != record["hash"]:
+        return False, "the proof is for another record"
     root = manifest["blocks"][block]["root"]
     # 3. the Merkle inclusion proof
     current = bytes.fromhex(record["hash"])
-    pos = seq % block_size
+    pos = position
     for sibling_hex in proof["siblings"]:
         sibling = bytes.fromhex(sibling_hex)
         if pos % 2 == 0:

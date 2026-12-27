@@ -20,7 +20,7 @@ class TestSelfcheck(unittest.TestCase):
         self.root = self.tmp.name
         run_cli("--json", "--root", self.root, "init")
         run_cli("--json", "--root", self.root, "run", "submit",
-                "--goal", "work", "--run-id", "w1")
+                "--goal", "work", "--run-id", "w1", "--stub")
 
     def tearDown(self):
         self.tmp.cleanup()

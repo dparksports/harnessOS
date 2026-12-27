@@ -23,8 +23,11 @@ def _record_doc(run_id: str, rec: dict):
         r = payload.get("receipt", {})
         kind = r.get("kind")
         if r.get("truncated"):
+            # the ref only: a preview is the first bytes of an observation
+            # that may be quarantined, and this index is served to OTHER
+            # runs through memory.recall
             return (f"{kind} result ref {r.get('ref')} "
-                    f"preview {r.get('preview', '')}")
+                    f"({r.get('bytes')} bytes, content not indexed)")
         if kind == "write_file":
             return f"wrote {r.get('path')} ({r.get('bytes_written')} bytes)"
         if kind == "run_command":

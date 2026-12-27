@@ -14,14 +14,23 @@ from profiler import profile_journal
 
 def auto_compact(runs_dir, threshold_bytes=65536, keep_tail=5):
     """M15-0: scan for run journals exceeding the size threshold and compact
-    them. Returns the number of journals compacted."""
-    from ledger import compact_journal
+    them. Returns the number of journals compacted.
+
+    Only journals at rest are compacted (their last record is
+    run.finished). A parked or waiting run keeps its whole journal in the
+    live file — compacting it used to archive the pending approval and the
+    run.started record, so the resume restarted the run's budgets and lost
+    the intent it was waiting on — and a running writer would keep
+    appending to the replaced file."""
+    from ledger import compact_journal, journal_at_rest
     compacted = 0
     for name in sorted(os.listdir(runs_dir)):
         journal_path = os.path.join(runs_dir, name, "journal.jsonl")
         if not os.path.isfile(journal_path):
             continue
         if os.path.getsize(journal_path) <= threshold_bytes:
+            continue
+        if not journal_at_rest(journal_path):
             continue
         report = compact_journal(journal_path, keep_tail=keep_tail)
         if report.get("compacted"):
@@ -136,45 +145,39 @@ def auto_chaos_scenarios(runs_dir):
     return scenarios
 
 
-def auto_verify_skill(registry, skill_name, runs_dir, test_params=None):
-    """M14-3: verify a skill by executing it in a test workspace and
-    checking that it completes without denials."""
-    import json as _json
-    from scheduler import RunManager, RunSpec
-    from ledger import LogicalClock
-    test_run_id = f"skill-verify-{skill_name}"
-    skill = registry.by_name(skill_name)
-    if skill is None or skill["kind"] != "skill":
-        return {"verified": False, "reason": "skill not found"}
+def auto_verify_skill(registry, skill_name, runs_dir, test_params=None,
+                      capabilities=None):
+    """M14-3, review fix: verify a skill by EXECUTING it under the monitor.
+
+    The skill's steps run through the governed path (a real `skill.run`
+    intent in a sandboxed run; the monitor decides every inner step) with
+    the capabilities the VERIFIER holds — not the skill's own declared
+    envelope, which would make the check circular (a skill declaring
+    `rm -rf /` used to verify itself). See improvement.verify_skill.
+    `capabilities` are the verifier's grants for the inner steps; a skill
+    that needs more than that is reported unverified, with the reason.
+    """
+    from improvement import verify_skill
     test_params = test_params or {p: f"test-{p}" for p in
-                                  skill["content"].get("params", [])}
-    steps = []
-    for step in skill["content"]["steps"]:
-        text = _json.dumps(step)
-        for p, v in test_params.items():
-            text = text.replace("{{%s}}" % p, str(v))
-        steps.append(_json.loads(text))
-    caps = skill["content"].get("required_capabilities", {})
-    caps["allow_skills"] = [skill_name]
-    mgr = RunManager(runs_dir, max_workers=1)
-    mgr.submit(RunSpec(goal=f"verify skill {skill_name}",
-                       run_id=test_run_id, capabilities=caps,
-                       steps=steps, clock=LogicalClock(0)))
-    mgr.run_all()
-    recs = []
-    jp = os.path.join(runs_dir, test_run_id, "journal.jsonl")
-    if os.path.isfile(jp):
-        with open(jp) as f:
-            recs = [json.loads(line) for line in f if line.strip()]
-    has_denial = any(r["type"] == "intent.denied" for r in recs)
-    has_finished = any(r["type"] == "run.finished" for r in recs)
-    verified = has_finished and not has_denial
+                                  _skill_params(registry, skill_name)}
+    report = verify_skill(skill_name, registry, runs_dir,
+                          test_params=test_params, capabilities=capabilities)
     registry.register(
         "eval_report", f"skill-verify:{skill_name}",
-        {"skill_name": skill_name, "verified": verified,
-         "had_denial": has_denial},
+        {"skill_name": skill_name, "verified": report["verified"],
+         "had_denial": "the monitor refused" in report.get("reason", ""),
+         "reason": report.get("reason", ""), "run_id": report.get("run_id")},
         created_by="skill-verifier")
-    return {"verified": verified, "had_denial": has_denial}
+    return {"verified": report["verified"],
+            "had_denial": "the monitor refused" in report.get("reason", ""),
+            "reason": report.get("reason", "")}
+
+
+def _skill_params(registry, skill_name):
+    skill = registry.by_name(skill_name)
+    if skill is None or skill["kind"] != "skill":
+        return []
+    return list(skill["content"].get("params", []))
 
 
 def improvement_dashboard(runs_dir, registry, baseline_path=None):

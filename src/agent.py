@@ -3,6 +3,21 @@
 The loop never executes an effect without journaling the admission first, and
 never touches the filesystem except through the effector. Resume = replay the
 journal, reprocess dangling work, continue at the next model turn.
+
+Review fixes, in the order a resume meets them:
+- every admission ends in an effect record. Execution is total (the effector
+  never raises) and a fenced effect that raised is superseded, not retried;
+- one `_admitted` path serves the admitted, human-approved and resume routes,
+  so a composite intent (skill.run, run.wait) can no longer reach the effector
+  whatever route admitted it;
+- resume understands composites: run.wait re-parks, and a skill left open by
+  a crash continues at its first unfinished step;
+- skill step ids are unique per invocation, so a stale approval, artifact or
+  claim verdict cannot attach to a later invocation; skill parameters are
+  substituted structurally, never through serialized text;
+- a human approval is bound to the exact intent it answers;
+- reading a handle inherits the claim verdict of the observation behind it;
+- an intent the journal cannot record faithfully (secret-shaped) is refused.
 """
 
 import hashlib
@@ -16,14 +31,24 @@ from fencing import NON_IDEMPOTENT_KINDS, mint_fence, resume_effect_action
 from ledger import Ledger
 from model import estimate_tokens
 from monitor import decide
+import replay
 from protocol import (
-    AGENT_MESSAGE, CLAIM_OBSERVED, CLAIM_VERDICT, DECISION_HUMAN,
-    EFFECT_COMMIT, EFFECT_EXECUTED, EFFECT_SUPERSEDED, INTENT_ADMITTED,
-    INTENT_ASKED, INTENT_DENIED, INTENT_PROPOSED, MODEL_TURN,
-    NEGOTIATION_ACCEPTED, NEGOTIATION_REJECTED, RUN_FINISHED, RUN_PARKED,
-    RUN_RESUMED, RUN_SPAWNED, RUN_STARTED, RUN_WAITING,
-    claim_id as compute_claim_id,
+    AGENT_MESSAGE, CLAIM_OBSERVED, CLAIM_VERDICT, EFFECT_COMMIT,
+    EFFECT_EXECUTED, EFFECT_SUPERSEDED, INTENT_ADMITTED, INTENT_ASKED,
+    INTENT_DENIED, INTENT_PROPOSED, MODEL_TURN, NEGOTIATION_ACCEPTED,
+    RUN_FINISHED, RUN_PARKED, RUN_RESUMED, RUN_SPAWNED, RUN_STARTED,
+    RUN_WAITING, canonicalize, claim_id as compute_claim_id,
+    contains_secret, substitute_params, validate_intent,
 )
+
+
+def _digest(intent) -> str:
+    """Short content digest binding an approval file to the intent it
+    answers ('' when the intent cannot be canonicalized: no binding)."""
+    try:
+        return hashlib.sha256(canonicalize(intent)).hexdigest()[:32]
+    except (TypeError, ValueError):
+        return ""
 
 
 class Agent:
@@ -42,19 +67,25 @@ class Agent:
         self.max_total_tokens = max_total_tokens
         self.run_manager = run_manager
         self.mode = mode  # SPEC v3: degradation-ladder mode, or None
+        caps = capabilities if isinstance(capabilities, dict) else {}
         # SPEC v3: compile the grant into an egress ACL once — the
         # effector enforces reachability, the monitor decides admission;
         # same data, two doors (defense in depth).
         from egress import compile_acl
-        allow_domains = (capabilities or {}).get("allow_domains") \
-            if isinstance(capabilities, dict) else None
+        allow_domains = caps.get("allow_domains")
+        # `pass_env` names environment variables a governed subprocess may
+        # see even though their names look credential-bearing (an operator
+        # grant; it narrows like any list capability when delegated).
+        pass_env = caps.get("pass_env")
         self.journal = Ledger(journal_path, clock=clock)
         self.effector = Effector(workspace, read_roots=read_roots,
                                  run_manager=run_manager,
                                  egress=compile_acl(allow_domains)
                                  if allow_domains else None,
                                  device_bus=device_bus,
-                                 update_state=update_state)
+                                 update_state=update_state,
+                                 env_passthrough=pass_env
+                                 if isinstance(pass_env, list) else None)
 
     def run(self) -> dict:
         """Run (or resume) to completion; returns the run.finished record."""
@@ -105,6 +136,8 @@ class Agent:
                 if state["admitted_not_executed"] is not None:
                     redelivers.append(
                         f"effect:{state['admitted_not_executed']['intent_id']}")
+                for skill in state["open_skills"]:
+                    redelivers.append(f"skill:{skill['intent_id']}")
                 self.journal.append(RUN_RESUMED, {
                     "run_id": self.run_id,
                     "from_seq": self.journal.cursor - 1,
@@ -126,7 +159,8 @@ class Agent:
             # semantics). Order matters: a trailing model.turn whose response
             # was never processed is re-emitted first (the journaled response
             # is replayed — the model is not called again), then dangling
-            # intents, then unexecuted admitted effects.
+            # intents, then unexecuted admitted effects, then skills the
+            # crash left open.
             if state["trailing_turn"] is not None:
                 t = state["trailing_turn"]
                 response = t["response"]
@@ -148,24 +182,23 @@ class Agent:
                     return receipt  # full marker: parking included
             elif state["admitted_not_executed"] is not None:
                 dangling = state["admitted_not_executed"]
-                # SPEC v3: the fence decides. A durable commit without a
-                # receipt is SUPERSEDED — never re-executed (the effect
-                # may have happened; it will not happen twice). No commit
-                # means no durable promise: execute now, fenced.
-                action = resume_effect_action(
-                    dangling["intent"], self.journal.records,
-                    self.run_id, dangling["intent_id"])
-                if action["action"] == "supersede":
-                    self.journal.append(EFFECT_SUPERSEDED, {
-                        "run_id": self.run_id,
-                        "intent_id": dangling["intent_id"],
-                        "fence": action["fence"],
-                        "reason": "fenced commit without receipt — "
-                                  "re-proposal required"})
-                elif action["action"] == "execute":
-                    receipt, effect_payload = self._execute_fenced(
-                        dangling["intent"], dangling["intent_id"])
-                    self.journal.append(EFFECT_EXECUTED, effect_payload)
+                receipt = self._resume_admitted(dangling["intent"],
+                                                dangling["intent_id"])
+                if receipt is not None and receipt.get("__waiting__"):
+                    return receipt  # full marker: parking included
+            # A crash inside a skill leaves its outer admission without a
+            # completing effect. Continue each open skill at its first
+            # unfinished step (inner ids are per invocation, so "finished"
+            # is a property of THIS invocation's records).
+            for skill in state["open_skills"]:
+                if self._effect_recorded(skill["intent_id"]):
+                    continue  # an outer skill already completed it (nesting)
+                receipt = self._execute_skill(skill["intent"],
+                                              skill["intent_id"])
+                self.journal.append(EFFECT_EXECUTED, self._effect_payload(
+                    skill["intent_id"], receipt))
+                if receipt.get("__waiting__"):
+                    return receipt
 
             index = state["model_turns"]
             cumulative = state["cumulative_tokens"]
@@ -266,11 +299,22 @@ class Agent:
         return getattr(self.model, "model_name", None) or \
             type(self.model).__name__
 
+    def _effect_payload(self, intent_id: str, receipt: dict,
+                        fence: str = None) -> dict:
+        payload = {"run_id": self.run_id, "intent_id": intent_id,
+                   "receipt": receipt}
+        if fence is not None:
+            payload["fence"] = fence
+        return payload
+
     def _execute_fenced(self, intent: dict, intent_id: str):
         """SPEC v3: a non-idempotent effect commits a durable fence
         BEFORE execution (sync=True flushes everything pending, including
         the admission); the receipt record carries the fence. Idempotent
-        kinds ride v1 at-least-once semantics unchanged."""
+        kinds ride v1 at-least-once semantics unchanged.
+
+        `Effector.execute` is total, so a receipt always comes back; one
+        with `raised: true` was synthesized from an exception."""
         fence = None
         if intent.get("kind") in NON_IDEMPOTENT_KINDS:
             fence = mint_fence(self.run_id, intent_id)
@@ -279,11 +323,90 @@ class Agent:
                 "fence": fence}, sync=True)
         receipt = self.effector.execute(intent, intent_id,
                                         run_id=self.run_id)
-        payload = {"run_id": self.run_id, "intent_id": intent_id,
-                   "receipt": receipt}
-        if fence is not None:
-            payload["fence"] = fence
-        return receipt, payload
+        return receipt, self._effect_payload(intent_id, receipt, fence)
+
+    def _resume_admitted(self, intent, intent_id: str):
+        """A crash left this intent admitted without its effect."""
+        if not isinstance(intent, dict):
+            # nothing trustworthy to execute; the model re-proposes
+            return None
+        if intent.get("kind") == "skill.run":
+            return None  # composite: continued by the open-skill pass
+        # SPEC v3: the fence decides. A durable commit without a
+        # receipt is SUPERSEDED — never re-executed (the effect
+        # may have happened; it will not happen twice). No commit
+        # means no durable promise: execute now, fenced. run.wait
+        # has no fence and no effect: it simply re-parks.
+        action = resume_effect_action(
+            intent, self.journal.records, self.run_id, intent_id)
+        if action["action"] == "supersede":
+            self.journal.append(EFFECT_SUPERSEDED, {
+                "run_id": self.run_id,
+                "intent_id": intent_id,
+                "fence": action["fence"],
+                "reason": "fenced commit without receipt — "
+                          "re-proposal required"})
+            return None
+        if action["action"] == "done":
+            return None
+        return self._admitted(intent, intent_id)
+
+    def _admitted(self, intent: dict, intent_id: str) -> dict:
+        """Everything that follows an admission, on every route (monitor,
+        human approval, resume): the effect — or the park, or the skill
+        expansion — with its receipt and lineage records.
+
+        Returns the receipt, a waiting marker, or None when the effect was
+        refused after admission (a fenced execution that raised)."""
+        kind = intent.get("kind")
+        if kind == "run.wait":
+            # M23-2: park the run on a named event. The journal
+            # carries the parking; the event's firing resumes it,
+            # across restarts. Not an effect: nothing executed.
+            self.journal.append(RUN_PARKED, {
+                "run_id": self.run_id, "intent_id": intent_id,
+                "event": intent["event"]})
+            return {"__waiting__": True, "parked": True,
+                    "event": intent["event"], "intent_id": intent_id}
+        if kind == "skill.run":
+            receipt = self._execute_skill(intent, intent_id)
+            self.journal.append(EFFECT_EXECUTED, self._effect_payload(
+                intent_id, receipt))
+            return receipt
+
+        receipt, effect_payload = self._execute_fenced(intent, intent_id)
+        if receipt.get("raised") and kind in NON_IDEMPOTENT_KINDS:
+            # The effect may have happened. Never re-run it: the fence is
+            # closed as superseded and the model re-proposes if it still
+            # wants the effect (under a fresh intent id, a fresh fence).
+            self.journal.append(EFFECT_SUPERSEDED, {
+                **effect_payload,
+                "reason": f"execution raised ({receipt.get('error')}) — "
+                          f"outcome unknown, re-proposal required"})
+            return None
+        waiting = None
+        if kind in ("agent.negotiate", "agent.message"):
+            if receipt.get("kind") == "agent_negotiate":
+                self.journal.append(NEGOTIATION_ACCEPTED, {
+                    "run_id": self.run_id,
+                    "target_agent": intent["target_agent"],
+                    "task_description": intent.get("task_description", "")})
+            elif receipt.get("kind") == "agent_message":
+                self.journal.append(AGENT_MESSAGE, {
+                    "run_id": self.run_id,
+                    "target_agent": intent["target_agent"],
+                    "message": intent["message"]})
+        else:
+            waiting = self._maybe_claim(intent, receipt, intent_id)
+        self.journal.append(EFFECT_EXECUTED, effect_payload)
+        if kind == "spawn_run" and receipt.get("child_run_id"):
+            self.journal.append(RUN_SPAWNED, {
+                "run_id": self.run_id,
+                "child_run_id": receipt["child_run_id"],
+                "child_goal": intent.get("child_goal"),
+                "trace_id": self._trace_id(),
+                "cause_run_id": self.run_id})
+        return waiting if waiting else receipt
 
     def _process_intent(self, intent: dict, intent_id: str) -> dict:
         """Propose -> decide -> journal -> (execute -> journal). Returns the
@@ -292,6 +415,14 @@ class Agent:
         self.journal.append(INTENT_PROPOSED, {
             "run_id": self.run_id, "intent_id": intent_id, "intent": intent,
         })
+        # A handle is an observation, not a fact: its content is withheld
+        # exactly as long as the claim behind it is not verified.
+        withheld = self._handle_withheld(intent)
+        if withheld:
+            self.journal.append(INTENT_DENIED, {
+                "run_id": self.run_id, "intent_id": intent_id,
+                "reason": withheld})
+            return None
         # SPEC v3: attenuation reads usage from the journal at decision
         # time — the freshest possible view, still pure (data in).
         if isinstance(self.capabilities, dict) and \
@@ -299,6 +430,27 @@ class Agent:
             self.capabilities["_usage"] = usage_from_records(
                 self.journal.records, self.run_id)
         decision = decide(intent, self.capabilities)
+        if decision["decision"] != "deny":
+            # The monitor is the policy; these two checks are the contract
+            # with everything downstream. They run before an ask file is
+            # written, so a human is never asked to approve what could not
+            # be executed or journaled faithfully.
+            try:
+                validate_intent(intent)
+            except ValueError as e:
+                self.journal.append(INTENT_DENIED, {
+                    "run_id": self.run_id, "intent_id": intent_id,
+                    "reason": f"malformed intent rejected: {e}"})
+                return None
+            if contains_secret(intent):
+                # the journal redacts on write: an intent carrying a
+                # secret-shaped value could not be recorded as executed
+                self.journal.append(INTENT_DENIED, {
+                    "run_id": self.run_id, "intent_id": intent_id,
+                    "reason": "intent carries a secret-shaped value — "
+                              "refused so the journal of record matches "
+                              "the effect"})
+                return None
         if decision["decision"] == "ask":
             # M5-3: the monitor escalated to the human. Journal the ask,
             # park the run, and let the approval queue decide.
@@ -308,96 +460,170 @@ class Agent:
                 self.journal.append(INTENT_ASKED, {
                     "run_id": self.run_id, "intent_id": intent_id,
                     "intent": intent, "reason": decision["reason"]})
-            prior = self._ask_decision(intent_id)
+            prior = self._ask_decision(intent_id, intent)
+            if prior == "mismatch":
+                # the approval file answers a different intent than the
+                # one the journal holds under this id: fail closed
+                self.journal.append(INTENT_DENIED, {
+                    "run_id": self.run_id, "intent_id": intent_id,
+                    "reason": "approval file does not match the journaled "
+                              "intent (stale or forged ask) — not executed"})
+                return None
             if prior is True:
                 self.journal.append(INTENT_ADMITTED, {
                     "run_id": self.run_id, "intent_id": intent_id,
                     "capability": "human-approved",
                     "reason": "approved via approval queue"})
-                receipt, effect_payload = self._execute_fenced(
-                    intent, intent_id)
-                self.journal.append(EFFECT_EXECUTED, effect_payload)
-                waiting = self._maybe_claim(intent, receipt, intent_id)
-                if receipt.get("kind") == "spawn_run":
-                    self.journal.append(RUN_SPAWNED, {
-                        "run_id": self.run_id,
-                        "child_run_id": receipt["child_run_id"],
-                        "child_goal": intent["child_goal"]})
-                if waiting:
-                    return waiting
-                return receipt
+                return self._admitted(intent, intent_id)
             if prior is False:
                 self.journal.append(INTENT_DENIED, {
                     "run_id": self.run_id, "intent_id": intent_id,
                     "reason": "rejected by human"})
                 return None
-            if prior is None:
-                self.journal.append(RUN_WAITING, {
-                    "run_id": self.run_id, "on": ask_id})
+            self.journal.append(RUN_WAITING, {
+                "run_id": self.run_id, "on": ask_id})
             return {"__waiting__": True, "intent_id": intent_id,
                     "reason": decision["reason"]}
         if decision["decision"] == "admit":
             self.journal.append(INTENT_ADMITTED, {
                 "run_id": self.run_id, "intent_id": intent_id,
-                "capability": decision["capability"],
+                "capability": decision.get("capability",
+                                           decision.get("grant")),
                 "reason": decision["reason"],
             })
-            receipt = None
-            if intent.get("kind") == "skill.run":
-                receipt = self._execute_skill(intent, intent_id)
-                effect_payload = {"run_id": self.run_id,
-                                  "intent_id": intent_id,
-                                  "receipt": receipt}
-            elif intent.get("kind") == "run.wait":
-                # M23-2: park the run on a named event. The journal
-                # carries the parking; the event's firing resumes it,
-                # across restarts. Not an effect: nothing executed.
-                self.journal.append(RUN_PARKED, {
-                    "run_id": self.run_id, "intent_id": intent_id,
-                    "event": intent["event"]})
-                return {"__waiting__": True, "parked": True,
-                        "event": intent["event"], "intent_id": intent_id}
-            elif intent.get("kind") in ("agent.negotiate", "agent.message"):
-                receipt, effect_payload = self._execute_fenced(
-                    intent, intent_id)
-                if receipt.get("kind") == "agent_negotiate":
-                    self.journal.append(NEGOTIATION_ACCEPTED, {
-                        "run_id": self.run_id,
-                        "target_agent": intent["target_agent"],
-                        "task_description": intent.get("task_description", "")})
-                elif receipt.get("kind") == "agent_message":
-                    self.journal.append(AGENT_MESSAGE, {
-                        "run_id": self.run_id,
-                        "target_agent": intent["target_agent"],
-                        "message": intent["message"]})
-            else:
-                receipt, effect_payload = self._execute_fenced(
-                    intent, intent_id)
-                waiting = self._maybe_claim(intent, receipt, intent_id)
-                if waiting:
-                    self.journal.append(EFFECT_EXECUTED, effect_payload)
-                    return waiting
-            self.journal.append(EFFECT_EXECUTED, effect_payload)
-            if receipt.get("kind") == "spawn_run":
-                self.journal.append(RUN_SPAWNED, {
-                    "run_id": self.run_id,
-                    "child_run_id": receipt["child_run_id"],
-                    "child_goal": intent["child_goal"],
-                    "trace_id": self._trace_id(),
-                    "cause_run_id": self.run_id})
-            return receipt
+            return self._admitted(intent, intent_id)
         self.journal.append(INTENT_DENIED, {
             "run_id": self.run_id, "intent_id": intent_id,
             "reason": decision["reason"],
         })
         return None
 
+    def _handle_withheld(self, intent) -> str:
+        """'' or the reason a read of a handle is refused. Handles are
+        resolved paths: a symlink inside the workspace that points at the
+        artifact store is the same read."""
+        if not isinstance(intent, dict) or intent.get("kind") != "read_file":
+            return ""
+        path = intent.get("path")
+        if not isinstance(path, str) or not path:
+            return ""
+        try:
+            resolved = self.effector.resolve_readable(path)
+        except (OSError, ValueError, TypeError):
+            return ""
+        if resolved is None:
+            return ""
+        target = os.path.realpath(resolved)
+        for rec in self.journal.records:
+            if rec["type"] != EFFECT_EXECUTED:
+                continue
+            payload = rec["payload"]
+            if payload.get("run_id") != self.run_id:
+                continue
+            ref = (payload.get("receipt") or {}).get("ref")
+            if not isinstance(ref, str) or not ref:
+                continue
+            try:
+                handle = os.path.realpath(
+                    self.effector.path_in_workspace(ref))
+            except (OSError, ValueError):
+                continue
+            if handle != target:
+                continue
+            verdict = self._claim_state(payload.get("intent_id"))
+            if verdict in ("quarantined", "rejected"):
+                return (f"handle {ref} belongs to a {verdict} claim — "
+                        f"content withheld")
+            if verdict == "verified" and not self._handle_intact(ref, payload):
+                return (f"handle {ref} changed since it was verified — "
+                        f"content withheld")
+            return ""
+        return ""
+
+    def _claim_state(self, intent_id) -> str:
+        """Latest claim verdict observed for an intent ('' when the effect
+        produced no claim; an observed claim with no verdict is
+        quarantined)."""
+        if intent_id is None:
+            return ""
+        cid = None
+        verdict = ""
+        for rec in self.journal.records:
+            payload = rec["payload"]
+            if payload.get("run_id") != self.run_id:
+                continue
+            if rec["type"] == CLAIM_OBSERVED and \
+                    payload.get("intent_id") == intent_id:
+                cid = payload.get("claim_id")
+                verdict = "quarantined"
+            elif rec["type"] == CLAIM_VERDICT and \
+                    cid is not None and payload.get("claim_id") == cid:
+                verdict = payload.get("verdict")
+        return verdict
+
+    def _handle_intact(self, ref: str, effect_payload: dict) -> bool:
+        """True when the handle's bytes are still the bytes that were
+        verified (unknown for records written before hashes were kept)."""
+        intent_id = effect_payload.get("intent_id")
+        recorded = None
+        for rec in self.journal.records:
+            payload = rec["payload"]
+            if rec["type"] == CLAIM_OBSERVED and \
+                    payload.get("run_id") == self.run_id and \
+                    payload.get("intent_id") == intent_id:
+                recorded = payload.get("content_sha256")  # the latest
+        if not recorded:
+            return True
+        try:
+            with open(self.effector.path_in_workspace(ref), "rb") as f:
+                digest = hashlib.sha256(f.read()).hexdigest()
+        except (OSError, ValueError):
+            return False
+        return f"sha256:{digest}" == recorded
+
+    def _effect_recorded(self, intent_id: str) -> bool:
+        """True once this intent has a completing (non-waiting) effect."""
+        for rec in self.journal.records:
+            if rec["type"] != EFFECT_EXECUTED:
+                continue
+            payload = rec["payload"]
+            if payload.get("run_id") != self.run_id or \
+                    payload.get("intent_id") != intent_id:
+                continue
+            if not (payload.get("receipt") or {}).get("__waiting__"):
+                return True
+        return False
+
+    def _step_state(self, inner_id: str) -> str:
+        """How THIS invocation left an inner skill step: 'done' (its
+        effect or park is journaled), 'denied' (a decision closed it
+        without an effect), or '' (still to do)."""
+        state = ""
+        for rec in self.journal.records:
+            payload = rec["payload"]
+            if payload.get("run_id") != self.run_id or \
+                    payload.get("intent_id") != inner_id:
+                continue
+            if rec["type"] == EFFECT_EXECUTED:
+                if not (payload.get("receipt") or {}).get("__waiting__"):
+                    state = "done"
+            elif rec["type"] == RUN_PARKED:
+                state = "done"
+            elif rec["type"] in (INTENT_DENIED, EFFECT_SUPERSEDED):
+                state = "denied"
+        return state
+
     def _execute_skill(self, intent: dict, intent_id: str) -> dict:
         """Skills are macros: every inner step goes through the same
-        propose -> decide -> execute pipeline, never around it (M4-3)."""
+        propose -> decide -> execute pipeline, never around it (M4-3).
+
+        Inner ids are derived from the invocation's intent id, so two
+        invocations of one skill never share an id (a stale approval or
+        artifact cannot leak from one to the other), and a resume can see
+        which steps of THIS invocation already finished."""
         if self.run_manager is None:
             return {"kind": "skill_run", "error": "no run manager attached"}
-        skill = self.run_manager.registry.by_name(intent["skill_name"])
+        skill = self.run_manager.registry.by_name(intent.get("skill_name"))
         if skill is None or skill["kind"] != "skill":
             return {"kind": "skill_run",
                     "error": f"unknown skill {intent['skill_name']!r}"}
@@ -409,15 +635,25 @@ class Agent:
                     "error": f"missing params: {missing}"}
         executed = 0
         for i, step in enumerate(skill["content"]["steps"]):
-            text = json.dumps(step)
-            for name, value in params.items():
-                text = text.replace("{{%s}}" % name, str(value))
-            inner = json.loads(text)
-            inner_id = f"skill-{intent['skill_name']}.{i + 1}"
-            if inner.get("kind") == "final":
+            inner_id = f"{intent_id}.s{i + 1}"
+            settled = self._step_state(inner_id)
+            if settled == "denied":
+                return {"kind": "skill_run",
+                        "error": f"inner step {i + 1} denied",
+                        "steps_executed": executed}
+            if settled == "done":
+                # a previous attempt of this invocation finished it
+                executed += 1
+                continue
+            step = substitute_params(step, params)
+            if step.get("kind") == "final":
                 return {"kind": "skill_run", "steps_executed": executed,
-                        "answer": inner.get("answer")}
-            receipt = self._process_intent(inner["intent"], inner_id)
+                        "answer": step.get("answer")}
+            if "intent" not in step:
+                return {"kind": "skill_run",
+                        "error": f"inner step {i + 1} is malformed",
+                        "steps_executed": executed}
+            receipt = self._process_intent(step["intent"], inner_id)
             if receipt and receipt.get("__waiting__"):
                 return {"kind": "skill_run", "__waiting__": True,
                         "error": "inner step waiting approval",
@@ -428,11 +664,6 @@ class Agent:
                         "steps_executed": executed}
             executed += 1
         return {"kind": "skill_run", "steps_executed": executed}
-        self.journal.append(INTENT_DENIED, {
-            "run_id": self.run_id, "intent_id": intent_id,
-            "reason": decision["reason"],
-        })
-        return None
 
     def _maybe_claim(self, intent: dict, receipt: dict, intent_id: str):
         """The believe pipe (M5): observations from outside the run's own
@@ -441,7 +672,10 @@ class Agent:
         the claim itself needs a human decision (ask_on.claims)."""
         kind = receipt.get("kind")
         if kind == "fetch_url":
-            source_kind, source_ref = "web", receipt.get("url")
+            # the claim is about what was finally fetched: a redirect
+            # chain is provenance, not a detail
+            source_kind = "web"
+            source_ref = receipt.get("final_url") or receipt.get("url")
         elif kind == "device_read":
             # SPEC v3: sensor readings are claims — observations the run
             # did not author. A spoofed or drifted sensor meets the same
@@ -467,12 +701,22 @@ class Agent:
                 "unit": receipt.get("unit"),
                 "bounds": receipt.get("bounds"),
                 "tolerance": tolerance})
+            content_bytes = None
         else:
             content = receipt.get("content")
+            content_bytes = None
         if content is None and receipt.get("ref"):
-            artifact = os.path.join(self.effector.workspace, receipt["ref"])
-            content = open(artifact).read() if os.path.exists(artifact) \
-                else None
+            # a handle: the claim covers exactly the stored bytes (read
+            # as bytes, decoded leniently — a partial page is still a claim)
+            artifact = self.effector.path_in_workspace(receipt["ref"])
+            if os.path.isfile(artifact):
+                try:
+                    with open(artifact, "rb") as f:
+                        content_bytes = f.read()
+                    content = content_bytes.decode("utf-8",
+                                                   errors="replace")
+                except OSError:
+                    content = None
         if content is None:
             return None
         cid = compute_claim_id(source_kind, source_ref, content)
@@ -485,6 +729,12 @@ class Agent:
         if self.run_manager is not None:
             # M5-5: verified facts are memoized by claim id; rejections too.
             fact = self.run_manager.registry.fact_for_claim(cid)
+            if fact is not None and str((fact.get("lineage") or {}).get(
+                    "created_by", "")).startswith("federation:"):
+                # a federated arrival is a hint about what some peer
+                # verified, not this node's verdict: the run's own trust
+                # policy decides
+                fact = None
             if fact is None and \
                     self.run_manager.registry.rejection_for_claim(cid):
                 verdict = {"verdict": "rejected", "method": "prior-rejection",
@@ -518,10 +768,15 @@ class Agent:
         else:
             verdict = {"verdict": "quarantined", "method": "policy-default",
                        "details": {"policy": policy}}
-        self.journal.append(CLAIM_OBSERVED, {
+        observed = {
             "run_id": self.run_id, "claim_id": cid, "intent_id": intent_id,
             "source_kind": source_kind, "source_ref": source_ref,
-            "bytes": len(content)})
+            "bytes": len(content)}
+        if content_bytes is not None:
+            # lets a later handle read prove the bytes did not change
+            observed["content_sha256"] = "sha256:" + hashlib.sha256(
+                content_bytes).hexdigest()
+        self.journal.append(CLAIM_OBSERVED, observed)
         self.journal.append(CLAIM_VERDICT, {
             "run_id": self.run_id, "claim_id": cid, **verdict})
         if verdict["verdict"] == "verified" and self.run_manager is not None:
@@ -611,7 +866,9 @@ class Agent:
                             f"{self.run_id}.{intent_id}.ask.json")
 
     def _file_ask(self, intent_id: str, intent: dict, reason: str):
-        """Write the pending ask (idempotent). Returns (ask_id, created)."""
+        """Write the pending ask (idempotent). Returns (ask_id, created).
+        The file carries a digest of the intent it asks about, so a
+        decision can only ever execute the intent the human saw."""
         adir = os.path.join(self.run_manager.runs_dir, "approvals")
         os.makedirs(adir, exist_ok=True)
         path = self._ask_path(intent_id)
@@ -619,16 +876,34 @@ class Agent:
         if created:
             with open(path, "w") as f:
                 json.dump({"run_id": self.run_id, "intent_id": intent_id,
-                           "intent": intent, "reason": reason}, f, indent=1)
+                           "intent": intent, "reason": reason,
+                           "intent_sha256": _digest(intent)}, f, indent=1)
         return os.path.basename(path), created
 
-    def _ask_decision(self, intent_id: str):
-        """None = undecided, True = approved, False = rejected."""
+    def _ask_decision(self, intent_id: str, intent: dict = None):
+        """None = undecided, True = approved, False = rejected, and
+        'mismatch' when the file does not answer exactly `intent`.
+
+        A human approves the intent the file SHOWS. So the shown intent
+        must be the one the digest covers, and that digest must be the
+        journaled intent's — otherwise a file edited after the ask was
+        written (or written for another intent under the same id) executes
+        something the human never saw. Files written before digests were
+        recorded are bound by comparing the shown intent directly."""
         path = self._ask_path(intent_id)
         if not os.path.exists(path):
             return None
         with open(path) as f:
-            decision = json.load(f).get("decision")
+            ask = json.load(f)
+        if intent is not None:
+            shown = ask.get("intent")
+            bound = ask.get("intent_sha256")
+            if bound:
+                if bound != _digest(shown) or bound != _digest(intent):
+                    return "mismatch"
+            elif shown != intent:
+                return "mismatch"
+        decision = ask.get("decision")
         return None if decision is None else decision.get("approved")
 
     def _usage_for(self, context_text, response) -> dict:
@@ -646,71 +921,6 @@ class Agent:
                     json.dumps(response, sort_keys=True))}
 
     def _replay(self) -> dict:
-        started = finished = None
-        model_turns = 0
-        cumulative_tokens = 0
-        trailing_turn = None         # model.turn awaiting processing
-        last_proposed = None         # intent.proposed awaiting a decision
-        admitted_not_executed = None  # decided admit awaiting its effect
-        for rec in self.journal.records:
-            rtype, payload = rec["type"], rec["payload"]
-            if payload.get("run_id") != self.run_id:
-                continue
-            if rtype == RUN_STARTED:
-                started = rec
-                trailing_turn = None
-            elif rtype == RUN_FINISHED:
-                finished = rec
-                trailing_turn = None
-            elif rtype == MODEL_TURN:
-                model_turns += 1
-                usage = payload.get("usage") or {}
-                cumulative_tokens += int(usage.get("input_tokens") or 0) \
-                    + int(usage.get("output_tokens") or 0)
-                trailing_turn = {"index": payload["index"],
-                                 "response": payload["response"]}
-            elif rtype == INTENT_PROPOSED:
-                last_proposed = payload
-                trailing_turn = None
-            elif rtype == INTENT_ADMITTED:
-                admitted_not_executed = {
-                    "intent_id": payload["intent_id"],
-                    "intent": last_proposed["intent"],
-                }
-                last_proposed = None
-                trailing_turn = None
-            elif rtype == INTENT_DENIED:
-                last_proposed = None
-                trailing_turn = None
-            elif rtype == EFFECT_EXECUTED:
-                admitted_not_executed = None
-                trailing_turn = None
-            elif rtype == EFFECT_COMMIT:
-                # SPEC v3: the durable promise for the dangling effect —
-                # resume consults it (fencing), replay just records it
-                if admitted_not_executed is not None and \
-                        payload.get("intent_id") == \
-                        admitted_not_executed["intent_id"]:
-                    admitted_not_executed["committed_fence"] = \
-                        payload.get("fence")
-            elif rtype == EFFECT_SUPERSEDED:
-                admitted_not_executed = None
-                last_proposed = None
-                trailing_turn = None
-            elif rtype == RUN_PARKED:
-                # M23-2: a parked run resolved its intent — the wait IS
-                # the effect. Resuming continues with the next turn; the
-                # wait intent must not re-execute.
-                admitted_not_executed = None
-                last_proposed = None
-                trailing_turn = None
-            else:
-                trailing_turn = None
-        return {
-            "started": started, "finished": finished,
-            "model_turns": model_turns,
-            "cumulative_tokens": cumulative_tokens,
-            "trailing_turn": trailing_turn,
-            "pending_intent": last_proposed,
-            "admitted_not_executed": admitted_not_executed,
-        }
+        """Resume state of this run, folded from the journal (a compacted
+        journal seeds from its snapshot — see replay.py)."""
+        return replay.fold(self.journal.records, self.run_id)

@@ -11,16 +11,38 @@ journaled durably. The result: every side effect is attributable to a capability
 grant, every refusal is on the record, and any run can be killed and resumed
 exactly where it left off.
 
-**Status: v2026.10.5.12 (Milestone 51)** — 52 milestones designed, 51
-implemented and published on the calendar line: kernel, platform,
-federation, learning, social OS, grand integration, debt retirement,
-living models, the always-on OS, the operator console, governance,
-certification, readability, the fleet, shipping, authoring, the
-listening edge, the observatory, attestation, recovery, the economy,
-the conditional engine, and the edge profile (fencing, group commit,
-attenuation, the degradation ladder, typed devices, egress, self-update).
-Python 3.9; stdlib-only kernel; the suite and demo run on POSIX and
-win32.
+**Status: v2026.10.5.52 (Milestone 51 + the code-review fixes)** —
+52 milestones designed, 51 implemented and published on the calendar
+line: kernel, platform, federation, learning, social OS, grand
+integration, debt retirement, living models, the always-on OS, the
+operator console, governance, certification, readability, the fleet,
+shipping, authoring, the listening edge, the observatory, attestation,
+recovery, the economy, the conditional engine, and the edge profile
+(fencing, group commit, attenuation, the degradation ladder, typed
+devices, egress, self-update). The review's fixes, and what they did
+not verify, are in [CHANGELOG.md](CHANGELOG.md) and
+[docs/AUDIT.md](docs/AUDIT.md). Python 3.9; stdlib-only kernel; the
+suite and demo run on POSIX and win32.
+
+## What it is not (read before any production claim)
+
+The review that produced v2026.10.5.52 fixed defects; these are
+boundaries of the design, and no test here covers them:
+
+- **The monitor decides what an agent may ask for; it is not a sandbox.**
+  An admitted `run_command` runs as a child of this process under its
+  own OS identity. It can read whatever that user can read. The artifact
+  store is protected against plain path arguments and symlinks, not
+  against a shell, an interpreter, or `cat`. Isolation needs an OS-level
+  container around the effector.
+- **Grants are bounded per delegation, not conserved across siblings.**
+  Each child inherits its parent's remaining grant at the moment it is
+  spawned; children spawned in sequence each get that remaining grant.
+- **A federated fact is a hint.** A checksum (and, where a key is
+  shared, an HMAC) says who published a fact and that it is intact —
+  not that it is true. The believe pipe never verifies a local claim
+  from a federated one.
+- **The HTTP surface is plaintext localhost with bearer auth.**
 
 ## Quickstart (the operator console)
 
@@ -28,16 +50,20 @@ Everything an operator does goes through one command surface:
 
 ```
 $ harness init                      # scaffold: config, runs/, sample workflow, first schedule
-$ harness run submit --goal "write the onboarding report" --run-id day1
-{"outcome": "finished", "run_id": "day1"}
+$ harness run submit --goal "write the onboarding report" --run-id day1 --stub
+run_id: day1                        # --stub: a placeholder run that does no work. A real run
+outcome: finished                   # takes --model provider or --steps-file <json>; a goal alone runs nothing
 $ harness run status day1           # outcome, tokens, answer — from the journal
 $ harness approvals decide r9.intent-1.ask.json --approve
-$ harness journal verify            # chain check; exit 2 on break
+$ harness journal verify            # chain check, archives included; exit 2 on break
 $ harness metrics | harness doctor | harness dashboard
-$ harness schedule add "0 9 * * *" "morning digest" --id morning
-$ harness watch                     # schedules + triggers + parked runs + maintenance
+$ harness schedule add "0 9 * * *" "morning digest" --id morning --stub
+$ harness watch --once              # one pass: schedules + triggers + parked runs + maintenance
 $ harness backup                    # snapshot; restore with `harness restore <dir>`
 ```
+
+`harness watch` without `--once` is the always-on loop and does not
+return.
 
 Every command takes `--json` for machine-readable output and follows the
 exit-code contract (0 ok, 1 usage error, 2 failure). The CLI is a thin
@@ -110,11 +136,14 @@ implementation is disposable, the protocol is the product.
 ```
 SPEC.md            frozen protocol (the contract)
 PROGRESS.md        build journal — what shipped, what it proved
+CHANGELOG.md       releases, newest first; docs/AUDIT.md is the findings register
 prompts/           P0–P6: the self-contained prompt chain that built this repo
 src/               protocol, ledger, monitor, effector, agent loop, model seam, CLI
-test/              91 test files, ~510 tests (chain integrity, decisions, resume, determinism, every milestone)
-demo/              three-beats.py — real SIGKILL, real resume (plus one demo per milestone)
-docs/              infographics, ADRs, runbooks, screenshots
+test/              the suite: 664 tests (662 in CI), 151 of them for the code review
+demo/              three_beats.py — real SIGKILL, real resume; one demo per milestone
+docs/              infographics (SVG), findings register, runbook, ADRs
+tools/             oracle.py, host_contract.py, ci_suite.py, verify_attestation.py
+metal/             the bare-metal kernel (Rust) and its host-side contract check
 ```
 
 ## v0.2 — real model, new syscalls, pass-by-reference
@@ -326,8 +355,12 @@ The OS meets the edge, as protocol (SPEC v3, additive; ADR-0009):
 - **Fencing**: non-idempotent effects (actuators, self-updates) commit a
   durable `effect.commit` BEFORE execution; a resume that finds a commit
   without a receipt SUPERSEDES — the pyro bolt fires once or never, never
-  twice. Exhaustively model-checked (`fencing.modelcheck`), then cut at
-  every byte offset (`powercut.py`) — all repaired, no double-fire.
+  twice. Exhaustively model-checked (`fencing.modelcheck`), then exercised
+  by `powercut.powercut_resume_trials`: a real run is cut while the
+  actuator is firing and resumed at every byte offset of what was durable,
+  with the actuator's fires counted across the cut (2,596 offsets; the
+  test fails if any resume fires a committed effect a second time, leaves
+  committed work un-superseded, or executes uncommitted work twice).
 - **Group commit**: `durability="window"` batches fsyncs behind a
   durability window W; `sync=True`/`flush()` are the boundaries. Measured:
   ~75× cheaper appends than fsync-per-record on the dev host.
@@ -366,24 +399,49 @@ QEMU (TCG) as the reference machine — **no firmware, no bootloader**
   intents arrive over a TCP serial line (the untrusted proposer lives
   outside the TCB); the four-record protocol journals live, denials on
   the record with reason strings byte-identical to Python (asserted).
-- **Days 8–10** — the power-cut drill: QEMU killed hard mid-run; the
-  surviving journal is fed back as PREFIX records and re-verified on
-  metal with its own sha256; the run resumes and finishes — fed+new form
-  ONE chain under the Python contract. A flipped byte in a fed record:
-  REFUSED, halt.
+- **Days 8–10** — the power-cut drill: QEMU killed hard while the kernel
+  handles a command; the surviving journal is fed back as PREFIX records
+  and re-verified on metal with its own sha256; the run resumes and
+  finishes — fed+new form ONE chain under the Python contract. A flipped
+  byte in a fed record: REFUSED, halt. `--sweep` repeats this at every
+  Nth byte offset of the cut boot's console.
 - **Days 11–12** — **the byte-diff oracle**: the same canned scenario
-  through both kernels produces **byte-identical journals** (12
-  records). Two implementations, one contract, proved.
+  through both kernels produces **byte-identical journals**. Two
+  implementations, one contract. The oracle also anchors the metal's
+  decisions to the real agent loop (below).
 - **Day 13** — the witness renderer: captured runs re-narrated for
   spectators (`metal/tools/witness.py`).
-- **Day 14** — CI: ubuntu runs the full suite + the oracle + the drill
-  in QEMU; windows runs the M51 tests + the metal build. Screenshots of
-  every day: `docs/screenshots/day*.png`.
+- **Day 14** — CI: ubuntu runs the full suite + the metal build; windows
+  runs the full suite + the metal build; the QEMU oracle and drill run
+  in a job that is allowed to fail while the tracked QEMU-8.2 item is
+  open. Screenshots of every day: `docs/screenshots/day*.png`.
 - **Day 15** — the live-agent line: a real model (glm-5.3 via the
   coding-plan API) drove both kernels through the same seam — the Python
   kernel completed an autonomous run and the metal kernel drove the
   bare-metal image over the serial line, including the power-cut beat.
   Evidence: `docs/screenshots/day15-*.png`.
+- **After the code review** — what the committed logs did and did not
+  show. `metal/day57-drive.log` and `metal/live-agent-rehearsal.log` hold
+  up: byte-canonical, chaining, and every decision is the real loop's
+  (checked by the test-suite against the committed logs). The live
+  session's log, `metal/live-metal-session.log`, does not: its final
+  record is not JSON, because the kernel's string writer stopped at the
+  first character outside ASCII — and the console above it says "chain
+  verified on metal". The kernel now writes every UTF-8 string as Python
+  does and refuses (instead of panicking) a record that does not fit, and
+  `tools/host_contract.py` checks its own `journal.rs` and `monitor.rs`
+  against Python with **stable** cargo — no nightly, no QEMU:
+
+  ```
+  $ python tools/host_contract.py
+  HOST CONTRACT: PASS — 28 records and 32 paths agree with Python (10 over-long records refused, none truncated)
+  ```
+
+  Run against the kernel as it was, the same check ends in the kernel's
+  panic (`range end index 1025 out of range for slice of length 1024`).
+  The oracle and the drill have **not** been re-run on the rig since the
+  kernel was changed — the image needs nightly Rust with `build-std`,
+  which the reviewing machine did not have.
 
 Re-scope, recorded honestly: the dev rig's journal persistence is the
 serial line itself (host-captured); the virtio-blk driver remains on

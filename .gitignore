@@ -12,3 +12,6 @@ build/
 
 metal/target/
 .env.local
+
+# the host build of the kernel contract (tools/host_contract.py)
+metal/host-check/target/

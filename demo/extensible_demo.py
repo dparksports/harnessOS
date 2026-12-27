@@ -21,7 +21,7 @@ def main():
     os.makedirs(pdir, exist_ok=True)
     with open(os.path.join(pdir, "reverse.py"), "w") as f:
         f.write(PLUGIN)
-    mgr = PluginManager(pdir)
+    mgr = PluginManager(pdir, trust_plugins=True)
     loaded = mgr.load_all()
     api = mgr.api
     intent = {"kind": "reverse_text", "text": "hello"}

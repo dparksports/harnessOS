@@ -184,7 +184,7 @@ class TestTraceCLI(unittest.TestCase):
         from test_m24_operator import run_cli
         run_cli("--json", "--root", self.root, "init")
         run_cli("--json", "--root", self.root, "run", "submit",
-                "--goal", "traceable", "--run-id", "traced")
+                "--goal", "traceable", "--run-id", "traced", "--stub")
         self.run_cli = run_cli
 
     def tearDown(self):

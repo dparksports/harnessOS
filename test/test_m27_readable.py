@@ -189,7 +189,7 @@ class TestProjectReport(unittest.TestCase):
         run_cli("--json", "--root", self.root, "run", "submit",
                 "--goal", "one", "--run-id", "r1", "--steps-file", steps)
         run_cli("--json", "--root", self.root, "run", "submit",
-                "--goal", "two", "--run-id", "r2")
+                "--goal", "two", "--run-id", "r2", "--stub")
 
     def tearDown(self):
         self.tmp.cleanup()
